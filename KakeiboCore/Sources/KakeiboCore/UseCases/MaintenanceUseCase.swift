@@ -48,4 +48,43 @@ public struct MaintenanceUseCase: Sendable {
         await notifier.scheduleBackupReminder(at: at)
         return at
     }
+
+    /// 締め日のないカードに発信元の初期値を入れる（FR-BAL-12）。直した件数を返す
+    @discardableResult
+    public func fillCardBillingDefaults(issuers: [Issuer]) async throws -> Int {
+        let targets = try await store.accounts().compactMap { a -> Account? in
+            guard a.kind == .card, a.billing == nil, let key = a.issuerKey,
+                  let billing = issuers.first(where: { $0.key == key })?.defaultBilling else { return nil }
+            var c = a
+            c.billing = billing
+            return c
+        }
+        guard !targets.isEmpty else { return 0 }
+        var c = ChangeSet()
+        c.upsertAccounts = targets
+        try await store.commit(c)
+        return targets.count
+    }
+
+    /// 消す範囲（FR-BAK-05）
+    public enum ResetScope: Sendable {
+        /// 取引・取込ログ・基準点・予算通知の記録を消し、口座・カテゴリ・タグ・予算は残す
+        case transactions
+        /// すべて消して初期カテゴリだけにする
+        case everything
+    }
+
+    /// データを消す（FR-BAK-05）
+    public func reset(_ scope: ResetScope) async throws {
+        let now = clock.now
+        switch scope {
+        case .transactions:
+            let s = try await store.snapshot(exportedAt: now)
+            try await store.replaceAll(BackupSnapshot(exportedAt: now, accounts: s.accounts, categories: s.categories,
+                                                      tags: s.tags, budgets: s.budgets))
+        case .everything:
+            try await store.replaceAll(BackupSnapshot(exportedAt: now))
+            try await seedIfNeeded()
+        }
+    }
 }

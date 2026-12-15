@@ -101,6 +101,9 @@ final class AppEnvironment: @unchecked Sendable {
     /// 起動時の準備（DD-DAT-03）
     func prepare() async {
         _ = try? await maintenance.seedIfNeeded()
+        if let catalog {
+            _ = try? await maintenance.fillCardBillingDefaults(issuers: catalog.issuers)
+        }
     }
 
     /// 前面に来たときの保守（DD-MNT-01）

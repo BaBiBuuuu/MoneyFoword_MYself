@@ -23,6 +23,7 @@ struct MoreView: View {
                 NavigationLink("カテゴリ") { CategoryListView() }
                 NavigationLink("通知とデータ") { NotificationSettingsView() }
                 NavigationLink("バックアップ") { BackupView() }
+                NavigationLink("データを消す") { ResetDataView() }
             }
             Section {
                 LabeledContent("バージョン", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-")
@@ -183,6 +184,53 @@ struct NotificationSettingsView: View {
         }
         .navigationTitle("通知とデータ")
         .onChange(of: reminder) { _, _ in Task { await AppEnvironment.shared.runMaintenance() } }
+    }
+}
+
+/// DD-UI-12 データを消す（FR-BAK-05）
+struct ResetDataView: View {
+    @State private var pending: MaintenanceUseCase.ResetScope?
+    @State private var message: String?
+
+    var body: some View {
+        Form {
+            Section(footer: Text("取引・取り込んだメールの記録・残高の補正を消します。口座・カード（締め日など）・カテゴリ・タグ・予算の設定は残ります。本番の使い始めに。")) {
+                Button("取引を消す", role: .destructive) { pending = .transactions }
+            }
+            Section(footer: Text("口座・カードや設定も含めて、すべて消します。アプリを入れたばかりの状態に戻ります。")) {
+                Button("すべて消す", role: .destructive) { pending = .everything }
+            }
+            Section(footer: Text("消したデータは元に戻せません。心配なら先に「バックアップ」で書き出してください。ショートカットの設定はそのまま使えます。")) {
+                NavigationLink("バックアップ") { BackupView() }
+            }
+            if let message { Text(message) }
+        }
+        .navigationTitle("データを消す")
+        .confirmationDialog(confirmTitle, isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                            titleVisibility: .visible) {
+            Button("消す", role: .destructive) { Task { await run() } }
+        } message: {
+            Text("元に戻せません。")
+        }
+    }
+
+    private var confirmTitle: String {
+        switch pending {
+        case .transactions: return "取引をすべて消しますか？"
+        case .everything: return "すべてのデータを消しますか？"
+        case nil: return ""
+        }
+    }
+
+    private func run() async {
+        guard let scope = pending else { return }
+        pending = nil
+        do {
+            try await AppEnvironment.shared.maintenance.reset(scope)
+            message = "消しました"
+        } catch {
+            message = "消せませんでした: \(error.localizedDescription)"
+        }
     }
 }
 

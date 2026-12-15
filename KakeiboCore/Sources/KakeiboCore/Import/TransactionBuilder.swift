@@ -71,6 +71,7 @@ public enum AccountResolver {
             issuerKey: issuer.key,
             mailAliases: normalizedCard.flatMap { $0.isEmpty ? nil : [$0] } ?? [],
             debitLabels: issuer.accountKind == .card ? issuer.defaultDebitLabels : [],
+            billing: issuer.accountKind == .card ? issuer.defaultBilling : nil,
             sortOrder: nextOrder)
         return (created, created)
     }

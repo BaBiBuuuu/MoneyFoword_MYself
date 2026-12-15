@@ -3,9 +3,9 @@
 | 項目 | 内容 |
 | --- | --- |
 | 文書番号 | SDD-001 |
-| 版 | 1.1 |
+| 版 | 1.2 |
 | 作成日 | 2026-12-15 |
-| 上流 | [01_SRS.md](01_SRS.md)（SRS-001 1.1）、[02_SAD.md](02_SAD.md)（SAD-001 1.1） |
+| 上流 | [01_SRS.md](01_SRS.md)（SRS-001 1.3）、[02_SAD.md](02_SAD.md)（SAD-001 1.3） |
 | 範囲 | MVP のコンポーネント（SAD 4.3 節で MVP のもの）。v1・EXT のものは扱わない |
 | 次の文書 | [04_UT.md](04_UT.md)（単体試験）、[05_IT.md](05_IT.md)（結合試験）、[06_ST.md](06_ST.md)（システム試験） |
 
@@ -15,6 +15,7 @@
 | --- | --- | --- |
 | 1.0 | 2026-12-15 | 初版 |
 | 1.1 | 2026-12-15 | 実装に合わせた修正: 取込ログの `hash` を `contentHash` に改名。`LedgerStore` に `anchors`・`rawMails`・`rawMailsWithBody` を追加し、`latestAnchor` を拡張メソッドに。`ChangeSet` に `upsertCategories`・`deleteAnchorIds`。口座引落は内容名を店名にし、店名の入力を促すのはカード支出だけ（DD-BLD-01）。画面は `LedgerData` で必要な範囲だけ読み、取引の絞り込みは保存先で行う（DD-DAT-02。IT-017 で全件の読込が 3 秒かかったため）。MVP では `AppShortcutsProvider` に登録しない（DD-INT-01）。13 章のソースを実際のファイルに合わせた。タグの名前の変更・削除（`ChangeSet.deleteTagIds`）を追加 |
+| 1.2 | 2026-12-16 | SRS 1.3 の追加分を設計した: カードの締め日・引落日（DD-DOM-10）、請求の期間・金額・状態と使えるお金・資産の推移（DD-BIL-01〜03、8.10〜8.12 節）、手入力の請求額と事前通知の照合（DD-REC-04）、請求額の入力とメールで届かなかった分（DD-UPD-01）、締め日の初期値とデータの消去（DD-MNT-01）、スキーマ版 2（DD-DAT-01）、画面 DD-UI-10〜12。`UpdateError` は画面に出す文言を持つ（`LocalizedError`） |
 
 ---
 
@@ -162,7 +163,7 @@ classDiagram
 
 | DD | 型 | 内容 | 由来 |
 | --- | --- | --- | --- |
-| DD-DOM-01 | `Account`、`AccountKind { bank, card }` | 口座とカード。`issuerKey` は発信元キー（DD-TPL-02）。`mailAliases` はメールに書かれるカード名（例 `Olive/クレジット`、正規化済み）。`debitLabels` は引落の内容名（カードのみ） | FR-BAL-01, FR-IMP-22, BR-03 |
+| DD-DOM-01 | `Account`、`AccountKind { bank, card }` | 口座とカード。`issuerKey` は発信元キー（DD-TPL-02）。`mailAliases` はメールに書かれるカード名（例 `Olive/クレジット`、正規化済み）。`debitLabels` は引落の内容名（カードのみ）。`billing` は締め日・引落日（カードのみ。`nil` は未設定） | FR-BAL-01, FR-BAL-12, FR-IMP-22, BR-03 |
 | DD-DOM-02 | `Transaction`、`TransactionType`、`TransactionStatus` | 取引 1 件。種別ごとの口座の持ち方は表 2.3 | BR-01, BR-02, BR-13, BR-15 |
 | DD-DOM-03 | `Category`、`CategoryKind { expense, income }`、`DefaultCategories` | 2 階層のカテゴリ。`DefaultCategories.all` が付録 A の初期値を `key` 付きで返す。`key` の例: `uncategorized`、`food.convenience`、`transport.train`、`income.other` | FR-CAT-01, FR-CAT-02 |
 | DD-DOM-04 | `Tag` | 名前は正規化して一意 | FR-CAT-03 |
@@ -171,6 +172,7 @@ classDiagram
 | DD-DOM-07 | `RawMail`、`RawMailResult { success, failed, ignored }` | 取込ログ。`body` は保持日数を過ぎると `nil`。`isResolved` は未解析トレイで処理済み（取引化・破棄）か | FR-IMP-03, FR-IMP-14, DR-04 |
 | DD-DOM-08 | `MailInput` | App Intent の引数（`body`、`subject`、`sender`、`receivedAt`） | IF-01 |
 | DD-DOM-09 | `CoreSettings` | `showAmountInNotification`（既定 true）、`rawMailRetentionDays`（90。0 は消さない）、`provisionalStaleDays`（45）、`backupReminderEnabled`（true）、`backupReminderIntervalDays`（30） | FR-NTF-04, DR-04, TBD-06, FR-BAK-04 |
+| DD-DOM-10 | `CardBilling` | `closingDay`（1〜31。31 は月末）、`paymentMonthOffset`（1 = 翌月、2 = 翌々月）、`paymentDay`（1〜31）。作るときに範囲へ丸める。`YearMonth.adding(months:)` を足した | FR-BAL-12, BR-16 |
 
 ### 2.3 取引種別と口座の持ち方
 
@@ -421,7 +423,7 @@ public struct ParsedMail: Equatable, Sendable {
 | `jre-card` | JRE CARD（ビューカード） | `viewcard@mail.viewsnet.jp` | card | JRE CARD | `ビユーカード`、`ビューカード` |
 | `smbc-bank` | 三井住友銀行 | `smbc_service@dn.smbc.co.jp` | bank | 三井住友銀行 | — |
 
-`Issuer` 型は上の列に加えて `guide`（取込設定の画面に出す説明文）を持つ。取込設定の差出人一覧（FR-IMP-15）はこのファイルから作る。
+`Issuer` 型は上の列に加えて `guide`（取込設定の画面に出す説明文）と `defaultBilling`（自動で作るカードの締め日・引落日。`smbc-card` は月末締め・翌月 26 日、`jre-card` は月末締め・翌々月 4 日、銀行は `nil`）を持つ（FR-BAL-12）。取込設定の差出人一覧（FR-IMP-15）はこのファイルから作る。
 
 ### 4.9 DD-TPL-03 テンプレートカタログ `TemplateCatalog`
 
@@ -570,6 +572,12 @@ flowchart TD
 
 `key(label)` がカードの `debitLabels` のどれかの `key` と一致すれば何もしない（`nil`）。しなければ `label`（正規化済み）を末尾に足したカードを返す。
 
+### 7.4 DD-REC-04 手入力の請求額と事前通知 `ManualCardPaymentMatcher`（BR-17）
+
+`match(notice:candidates:calendar:)`: 事前通知から作ったカード代金と同じカードの、元メールのない（`rawMailId == nil`）カード代金で、取引日の差が 10 日以内のものを候補とし、差が最も小さいもの（同じなら `createdAt` の古いもの）を返す。`apply(notice:onto:now:)`: 候補の ID・カテゴリ・タグ・メモ・`createdAt` を残し、金額（通知に金額がなければ手入力のまま）・取引日・反映日時・状態・口座・内容名・店名・`rawMailId`・`templateId` を通知の値にする。
+
+DD-IMP-01 は、取引生成の結果が `insert` のカード代金のとき、取引日の前後 10 日の同じカードのカード代金を読み、これに当たれば新しく作らずに直した取引を保存する。
+
 ---
 
 ## 8. 残高・集計・予算（DD-BAL・DD-CAL）
@@ -628,6 +636,35 @@ flowchart LR
 ### 8.9 DD-CAL-05 予算通知の判定 `BudgetAlertEvaluator.evaluate(statuses:logs:month:) -> (notices, newLogs)`（FR-BUD-05）
 
 閾値 80・100 のうち、消化率 × 100 ≥ 閾値で、`(budgetId, month, 閾値)` のログがないものを「新たに達した」とする。新たに達した閾値があれば、そのうち**最も大きい閾値だけ**を通知し、新たに達したすべての閾値をログに残す（80 と 100 を同時に超えたら 100 の通知 1 件）。
+
+### 8.10 DD-BIL-01 請求の期間 `BillingSchedule`（BR-16）
+
+| 関数 | 内容 |
+| --- | --- |
+| `period(closingMonth:billing:calendar:)` | 前月の締め日の翌日 0:00 〜 その月の締め日の翌日 0:00（含まない）。締め日・引落日が月の日数を超えたら月末。引落月 = 締め月 + `paymentMonthOffset`。引落予定日は `nextBusinessDay` でずらす |
+| `period(dueMonth:billing:calendar:)` | 締め月 = 引落月 − `paymentMonthOffset` として上を呼ぶ |
+| `period(containing:billing:calendar:)` | 日時の月を締め月として作り、`end` 以降なら翌月、`start` より前なら前月を締め月にする |
+| `isHoliday(_:calendar:)`・`nextBusinessDay(_:calendar:)` | 土日と 12/31〜1/3 を休みとし、休みなら翌日へ（最大 10 日）。祝日は見ない |
+
+### 8.11 DD-BIL-02 請求 `CardBillCalculator`（BR-17, BR-18）
+
+`bills(card:transactions:now:calendar:from:) -> [CardBill]`: 締め日のないカードは空。カード支出（このカードの、仮・確定。計算対象外も含む）は `period(containing: occurredAt)` の請求に足す。カード代金（`transferAccountId` がこのカード）は `dueMonth(of:)` で結びつける。`dueMonth(of:)` は取引日の月とその前後の月の引落予定日のうち最も近いものを選び、差が 10 日（`matchWindowDays`）を超えたら `nil`。今の利用期間の請求は支出がなくても作る。`from` より前の引落月は除き、引落月の古い順に返す。
+
+| 条件 | 金額 | 状態 |
+| --- | --- | --- |
+| 結びついた引落があり、すべて反映済みで確定 | 引落の合計 | `paid`（引落済み） |
+| 結びついた引落がある（上以外。未済を含む） | 引落の合計 | `confirmed`（確定） |
+| 引落なし、`now < end` | 支出の合計 | `open`（集計中） |
+| 引落なし、`end ≤ now <` 引落予定日の翌日 0:00 | 支出の合計 | `closed`（締め済み） |
+| 引落なし、それ以降 | 支出の合計 | `missing`（引落の記録なし） |
+
+`scheduled(card:anchor:transactions:now:calendar:) -> ScheduledDebit`: 締め日のないカードは `cardUnpaid`（DD-BAL-03）を `unconfirmed` に入れる。あるカードは引落月が今月の 2 か月前（`lookbackMonths`）以降で `paid` でない請求の金額を、`confirmed` は状態が確定のもの、`unconfirmed` はそれ以外に足す。
+
+### 8.12 DD-BIL-03 使えるお金と推移 `AvailableMoneyCalculator`（BR-18, BR-19）
+
+`compute(accounts:anchors:transactions:now:calendar:) -> AvailableMoney`: アーカイブしていない口座ごとに、`now` 以前の最新の基準点を使い、銀行は DD-BAL-02、カードは DD-BIL-02 の `scheduled` を足す。`available = bankTotal − cards.total`。
+
+`history(accounts:anchors:transactions:now:calendar:maxMonths: 12) -> [Point]`: 最初の月は基準点の最も古い日時の月（基準点がなければ取引の最も古い反映日時の月）と、12 か月前のうち遅い方。各月の時点 `at` は翌月 1 日 0:00（今月は `now`）。取引は `min(createdAt, effectiveAt) ≤ at` のもの（その時点で記録済みか反映済み）だけを使い、`compute(now: at)` を呼ぶ。
 
 ---
 
@@ -697,6 +734,8 @@ flowchart TD
 | `addAnchor(accountId:amount:)` | 基準点（`at = clock.now`）を足す | FR-BAL-03, BR-08 |
 | `createFromRawMail(rawMailId:draft:)` | 未解析トレイのメールから取引を作り、取込ログを `isResolved = true`・`transactionId` 付きにする | FR-IMP-14 |
 | `discardRawMail(rawMailId:)` | `isResolved = true` にする（ログは残す） | FR-IMP-14 |
+| `setCardBillAmount(cardId:dueMonth:amount:debitDate:)` | 金額 ≥ 0、締め日の設定、引落日が引落予定日の前後 10 日以内を確かめる。その請求に結びつくカード代金（DD-BIL-02）があれば金額・日付を直し、なければ引落口座（未設定ならエラー）から `scheduled` のカード代金を作る（内容名 = カードの最初の内容名、カテゴリ = カード代金）。日付は `debitDate`（既定は引落予定日）の 0:00。確定・未済だったものは予定に戻す | FR-BAL-14 |
+| `addCardShortfall(cardId:dueMonth:amount:countAsExpense:memo:)` | 金額 > 0。その請求の利用期間の中（今が期間内なら今、そうでなければ最終日の 12:00）に、店名「メールで届かなかった分」・未分類のカード支出（確定）を作る。`countAsExpense` が false（既定）なら計算対象外 | FR-BAL-15 |
 
 どの操作も、変更をまとめた `ChangeSet` を 1 回 `commit` する。
 
@@ -766,6 +805,9 @@ flowchart TD
 | --- | --- | --- |
 | `purgeRawBodies()` | `rawMailRetentionDays > 0` のとき、`receivedAt < now − 日数` で `body != nil` の取込ログの `body` を `nil` にする（DR-04） | アプリが前面に来たとき |
 | `rescheduleBackupReminder(lastExportAt:firstLaunchAt:)` | 有効なら `(lastExportAt ?? firstLaunchAt) + 30 日` に予約（過去ならその 1 時間後）、無効なら取消（FR-BAK-04） | 起動時、書き出し後、設定の変更時 |
+| `fillCardBillingDefaults(issuers:)` | 締め日のないカードのうち、発信元に `defaultBilling` があるものにそれを入れる（FR-BAL-12）。手で決めたものは変えない | 起動時（`AppEnvironment.prepare`） |
+| `reset(.transactions)` | 全データを読み、口座・カテゴリ・タグ・予算だけを残して `replaceAll` する（FR-BAK-05） | 「データを消す」画面 |
+| `reset(.everything)` | 空で `replaceAll` し、初期カテゴリを入れ直す（FR-BAK-05） | 同上 |
 
 取込の中では保守をしない（SAD RSK-02）。
 
@@ -809,11 +851,11 @@ sequenceDiagram
 
 ストアは `Application Support/Kakeibo/Kakeibo.store`。フォルダを作るときに `FileProtectionType.completeUntilFirstUserAuthentication` を属性として付ける（NFR-02）。
 
-### 12.3 DD-DAT-01 SwiftData のモデル（スキーマ版 1）
+### 12.3 DD-DAT-01 SwiftData のモデル（スキーマ版 2）
 
 | `@Model` | 対応するドメイン型 | 備考 |
 | --- | --- | --- |
-| `AccountEntity` | `Account` | 配列（`mailAliases`、`debitLabels`）は `[String]` のまま保存 |
+| `AccountEntity` | `Account` | 配列（`mailAliases`、`debitLabels`）は `[String]` のまま保存。締め日・引落日は `billingClosingDay`・`billingPaymentMonthOffset`・`billingPaymentDay`（既定 0。`billingClosingDay == 0` なら `billing = nil`） |
 | `TransactionEntity` | `Transaction` | `type`・`status` は `rawValue` の文字列で保存（述語で絞り込むため）。`tagIds` は `[UUID]` |
 | `CategoryEntity` | `Category` | |
 | `TagEntity` | `Tag` | |
@@ -822,7 +864,7 @@ sequenceDiagram
 | `BalanceAnchorEntity` | `BalanceAnchor` | |
 | `RawMailEntity` | `RawMail` | `contentHash` で検索する |
 
-関連（`@Relationship`）は使わず、ID で参照する（ドメイン型との変換を単純にするため）。各エンティティの `id` に `@Attribute(.unique)` を付ける。スキーマは `KakeiboSchemaV1: VersionedSchema` とし、`KakeiboMigrationPlan` の段階は空から始める（DR-06）。
+関連（`@Relationship`）は使わず、ID で参照する（ドメイン型との変換を単純にするため）。各エンティティの `id` に `@Attribute(.unique)` を付ける。スキーマは `KakeiboSchemaV2: VersionedSchema` とし、`KakeiboMigrationPlan` は版 1 → 版 2 の `lightweight` の段階を持つ（DR-06）。版 1 は `KakeiboSchemaV1` の中に締め日の列のない `AccountEntity` を残し、ほかのモデルは版 1 と 2 で同じ型を使う。`StoreLocation.makeContainer(url:)` は指定した場所のストアを移行して開く（試験用）。
 
 ### 12.4 DD-DAT-02 `SwiftDataLedgerStore`
 
@@ -885,14 +927,17 @@ struct ImportMailIntent: AppIntent {
 | DD | 画面（SRS UI） | 主な表示と操作 | 使う計算 |
 | --- | --- | --- | --- |
 | DD-UI-01 | `RootTabView` | 5 タブ（ホーム・家計簿・予算・口座・その他）。`AppRouter` の `route` でシートや画面を開く | — |
-| DD-UI-02 | `HomeView`（UI-01） | 今月の支出、全体予算の残り、推定残高の合計、最近の取引 5 件、未解析・要入力の件数バッジ（タップで一覧） | DD-CAL-01, 03, DD-BAL-02 |
+| DD-UI-02 | `HomeView`（UI-01） | 今月の支出、全体予算の残り、使えるお金（銀行ごとの推定残高と合計、カードごとの引落予定と合計・確定と未確定の内訳、使えるお金。資産の推移を開く）、最近の取引 5 件、未解析・要入力の件数バッジ（タップで一覧） | DD-CAL-01, 03, DD-BAL-02, DD-BIL-03 |
 | DD-UI-03 | `LedgerView`（UI-02） | 月の切替、支出・収入・前月比、円グラフ（Swift Charts の `SectorMark`）、日付ごとの取引一覧、＋ボタンで手入力 | DD-CAL-01, 02 |
 | DD-UI-04 | `BudgetView`（UI-03） | 全体と大項目の予算、消化率のバー、1 日あたりの額、予算の編集（毎月 / この月だけ） | DD-CAL-03, 04 |
-| DD-UI-05 | `AccountsView`（UI-04） | 銀行口座（推定残高・最終補正日・補正ボタン）、カード（未払い額・次の引落予定・未確定の速報）、口座・カードの編集（引落の内容名・メール上のカード名） | DD-BAL-01〜04 |
+| DD-UI-05 | `AccountsView`（UI-04） | 銀行口座（推定残高・最終補正日・補正ボタン）、カード（引落予定と内訳・次の引落予定・未確定の速報。タップで DD-UI-10。未払いの補正は締め日のないカードだけ）、口座・カードの編集（締め日・引落月・引落日、引落の内容名・メール上のカード名） | DD-BAL-01〜04, DD-BIL-02 |
 | DD-UI-06 | `TransactionEditView`（UI-06） | 日付・金額・店名・カテゴリ（大→中）・タグ・メモ・口座・種別・計算対象外、元メールの表示、削除。種別の変更（振替、カード代金 ⇔ その他の引落） | DD-UPD-01 |
 | DD-UI-07 | `InboxView`（UI-07） | 未処理の失敗ログの一覧、本文の表示、「取引にする」（DD-UI-06 を下書き付きで開く）・「破棄」 | DD-UPD-01 |
 | DD-UI-08 | `MoreView`（UI-05） | 取込設定（発信元ごとの差出人とコピー、ショートカットを開く、サンプルで試す）、カテゴリとタグ、通知設定、バックアップ（JSON 書き出し・読み込み、CSV 書き出し）、元メールの保持日数 | DD-TPL-02, DD-BAK-01, 02 |
 | DD-UI-09 | `CategoryPickerView` | 大項目 → 中項目の 2 段で選ぶ。通知の「カテゴリ変更」からも開く | DD-UPD-01 |
+| DD-UI-10 | `CardBillsView`（UI-04） | 引落予定の合計と内訳、請求ごと（新しい順）の金額・状態・利用期間・結びついた引落、「確定した請求額を入れる」（`BillAmountView`）、「メールで届かなかった分を足す」（`ShortfallView`）、カードの編集 | DD-BIL-02, DD-UPD-01 |
+| DD-UI-11 | `NetWorthView`（UI-01） | 月末ごとの「銀行の合計」と「使えるお金」の折れ線（2 系列、凡例と最後の点に名前、点を選ぶと値を出す）と、月ごとの値の表。開いたときに、12 か月前より前の最新の基準点より後の取引（基準点のない銀行・締め日のないカードがあれば全件）を保存先から読み、別スレッドで計算する | DD-BIL-03 |
+| DD-UI-12 | `ResetDataView`（UI-05） | 「取引を消す」「すべて消す」。確認ダイアログで元に戻せないことを示す | DD-MNT-01 |
 
 **サンプルで試す（FR-IMP-17）**: 同梱のサンプル（`Resources/Samples/samples.json`、架空の値）を、メモリ上の `LedgerStore` を使う別の `ImportUseCase` に通し、結果（選ばれたテンプレート、取り出した項目、作られる取引）を表示する。実データには保存しない。
 
@@ -928,6 +973,8 @@ struct ImportMailIntent: AppIntent {
 | DD-REC-01 | C-07 | FR-IMP-12, BR-05 | `Reconcile/Reconcilers.swift`（`ProvisionalMatcher`） |
 | DD-REC-02 | C-07 | FR-BAL-08, BR-09 | `Reconcile/Reconcilers.swift`（`FailedDebitMatcher`） |
 | DD-REC-03 | C-07 | FR-BAL-06, BR-06 | `Reconcile/Reconcilers.swift`（`DebitLabelLearner`） |
+| DD-REC-04 | C-07 | FR-BAL-14, BR-17 | `Reconcile/Reconcilers.swift`（`ManualCardPaymentMatcher`）、`Import/ImportUseCase.swift` |
+| DD-DOM-10, DD-BIL-01〜03 | C-09 | FR-BAL-11〜16, BR-16〜19 | `Ledger/CardBilling.swift` |
 | DD-BAL-01 | C-09 | FR-BAL-07, FR-IMP-13, BR-02, BR-04 | `Ledger/BalanceCalculator.swift`（`StatusResolver`） |
 | DD-BAL-02〜04 | C-09 | FR-BAL-02, 04, 09, 10, BR-07, BR-11 | `Ledger/BalanceCalculator.swift` |
 | DD-CAL-01, 02 | C-08 | FR-SUM-01, 02, 04, FR-TRX-03, BR-10 | `Ledger/LedgerCalculator.swift` |
@@ -936,11 +983,11 @@ struct ImportMailIntent: AppIntent {
 | DD-UPD-01, 02 | C-20 | FR-NTF-02, 03, 05, 06, FR-TRX-01〜05, FR-BAL-03, 06, FR-IMP-14, DR-03, IF-03 | `UseCases/TransactionUpdater.swift`、`UseCases/NoticeFormatter.swift`（`NoteInputParser`） |
 | DD-NTC-01, DD-FMT-01 | C-11（文言）, C-01 | FR-NTF-01, 04, 06, FR-BUD-05 | `UseCases/NoticeFormatter.swift`、`Domain/YenFormatter.swift` |
 | DD-BAK-01, 02 | C-13 | FR-BAK-01〜03, IF-04, IF-05 | `Backup/BackupCodec.swift`（`CSVExporter` を含む） |
-| DD-MNT-01 | C-16 | DR-04, FR-BAK-04 | `UseCases/MaintenanceUseCase.swift` |
+| DD-MNT-01 | C-16 | DR-04, FR-BAK-04, FR-BAK-05, FR-BAL-12 | `UseCases/MaintenanceUseCase.swift` |
 | DD-APP-01, 02 | C-16, C-12 | NFR-02, NFR-09, NFR-12 | `App/Kakeibo/App/KakeiboApp.swift`・`AppEnvironment.swift`、`App/project.yml` |
 | DD-DAT-01〜03 | C-12 | DR-01, DR-05, DR-06, FR-CAT-01 | `App/Kakeibo/Persistence/Entities.swift`・`SwiftDataLedgerStore.swift` |
 | DD-INT-01 | C-02 | FR-IMP-01, 02, IF-01 | `App/Kakeibo/Intents/ImportMailIntent.swift` |
 | DD-NTF-01, 02 | C-11 | FR-NTF-01〜06, FR-IMP-18, FR-BUD-05, FR-BAK-04 | `App/Kakeibo/Notifications/UserNotificationNotifier.swift`・`NotificationResponder.swift` |
 | DD-SET-01 | C-15 | FR-NTF-04, DR-04 | `App/Kakeibo/App/AppEnvironment.swift`（`AppSettings`） |
-| DD-UI-01〜09 | C-01 | UI-01〜08, FR-TRX-*, FR-SUM-*, FR-BUD-*, FR-BAL-*, FR-IMP-14〜17, FR-NTF-07, FR-BAK-*, NFR-06 | `App/Kakeibo/Views/*.swift`（`LedgerData` を含む） |
+| DD-UI-01〜12 | C-01 | UI-01〜08, FR-TRX-*, FR-SUM-*, FR-BUD-*, FR-BAL-*, FR-IMP-14〜17, FR-NTF-07, FR-BAK-*, NFR-06 | `App/Kakeibo/Views/*.swift`（`LedgerData` を含む） |
 | DD-CI-01 | — | CON-08 | `.github/workflows/ci.yml` |

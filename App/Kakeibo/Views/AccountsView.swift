@@ -38,27 +38,10 @@ struct AccountsView: View {
             }
             Section("カード") {
                 ForEach(data.cards) { c in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(c.name).font(.headline)
-                            Spacer()
-                            Text("未払い \(data.unpaid(c).yen)").monospacedDigit()
+                    NavigationLink { CardBillsView(cardId: c.id) } label: { CardRow(card: c) }
+                        .swipeActions {
+                            if c.billing == nil { Button("未払いを補正") { anchorTarget = c } }
                         }
-                        if let next = data.nextDebit(c) {
-                            Text("次の引落 \(Fmt.day(next.effectiveAt)) \(next.amount.yen)\(data.status(next) == .failed ? "（再引落）" : "")")
-                                .font(.caption)
-                        }
-                        let stale = data.staleProvisionals(c)
-                        if !stale.isEmpty {
-                            Text("確報の来ない速報 \(stale.count) 件").font(.caption).foregroundStyle(.orange)
-                        }
-                        if c.debitAccountId == nil || c.debitLabels.isEmpty {
-                            Text("引落口座・引落の内容名を設定してください").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { editing = c }
-                    .swipeActions { Button("未払いを補正") { anchorTarget = c } }
                 }
             }
             let archived = data.accounts.filter(\.isArchived)
@@ -147,6 +130,7 @@ struct AccountEditView: View {
                 Toggle("アーカイブ（一覧と振り分けに使わない）", isOn: $account.isArchived)
             }
             if account.kind == .card {
+                billingSection
                 Section(header: Text("引落"), footer: Text("銀行の引落通知の「内容」にこの文字が含まれると、このカードの代金として扱います。1 行に 1 つ。")) {
                     Picker("引落口座", selection: $account.debitAccountId) {
                         Text("未設定").tag(UUID?.none)
@@ -176,6 +160,38 @@ struct AccountEditView: View {
                 .disabled(account.name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
+    }
+
+    /// 締め日・引落日（FR-BAL-12）
+    private var billingSection: some View {
+        Section(header: Text("締め日と引落日"),
+                footer: Text("カード会社の明細やアプリで確かめてください。引落日が土日・年末年始なら次の平日にずらします。")) {
+            Toggle("締め日と引落日を設定する", isOn: billingOn)
+            if account.billing != nil {
+                Picker("締め日", selection: billingField(\.closingDay)) { dayOptions }
+                Picker("引落月", selection: billingField(\.paymentMonthOffset)) {
+                    Text("締めた翌月").tag(1)
+                    Text("締めた翌々月").tag(2)
+                }
+                Picker("引落日", selection: billingField(\.paymentDay)) { dayOptions }
+            }
+        }
+    }
+
+    @ViewBuilder private var dayOptions: some View {
+        ForEach(1...28, id: \.self) { d in Text("\(d)日").tag(d) }
+        Text("月末").tag(CardBilling.endOfMonth)
+    }
+
+    private var billingOn: Binding<Bool> {
+        Binding(get: { account.billing != nil }, set: { on in
+            account.billing = on ? (account.billing ?? CardBilling(closingDay: CardBilling.endOfMonth,
+                                                                   paymentMonthOffset: 1, paymentDay: 26)) : nil
+        })
+    }
+
+    private func billingField(_ path: WritableKeyPath<CardBilling, Int>) -> Binding<Int> {
+        Binding(get: { account.billing?[keyPath: path] ?? 0 }, set: { v in account.billing?[keyPath: path] = v })
     }
 
     private func lines(_ s: String) -> [String] {

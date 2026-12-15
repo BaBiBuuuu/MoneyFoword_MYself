@@ -97,7 +97,7 @@ public struct ImportUseCase: Sendable {
             switch plan {
             case .insert(let t, let accountChanges):
                 changes.upsertAccounts = accountChanges
-                tx = t
+                tx = try await mergeManualCardPayment(t, now: now)
             case .reconcileProvisional(let t, let spec, let accountChanges):
                 changes.upsertAccounts = accountChanges
                 let cal = clock.calendar
@@ -169,6 +169,20 @@ public struct ImportUseCase: Sendable {
         } catch {
             return await saveFailure(raw, templateId: parsed.template.id, reason: .storeError("\(error)"))
         }
+    }
+
+    /// 事前通知のカード代金が、手入力した請求額（FR-BAL-14）と同じ引落なら、それを通知の値で直す（BR-17）
+    private func mergeManualCardPayment(_ t: Transaction, now: Date) async throws -> Transaction {
+        guard t.type == .cardPayment, let cardId = t.transferAccountId else { return t }
+        let cal = clock.calendar
+        let day = cal.startOfDay(for: t.occurredAt)
+        let window = CardBillCalculator.matchWindowDays
+        let candidates = try await store.transactions(TransactionQuery(
+            occurredFrom: cal.date(byAdding: .day, value: -window, to: day),
+            occurredTo: cal.date(byAdding: .day, value: window + 1, to: day),
+            accountIds: [cardId], types: [.cardPayment]))
+        guard let manual = ManualCardPaymentMatcher.match(notice: t, candidates: candidates, calendar: cal) else { return t }
+        return ManualCardPaymentMatcher.apply(notice: t, onto: manual, now: now)
     }
 
     private func saveIgnored(_ raw: RawMail) async -> ImportOutcome {

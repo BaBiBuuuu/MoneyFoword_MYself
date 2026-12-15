@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 import KakeiboCore
 
-// DD-DAT-01 SwiftData のモデル（スキーマ版 1）。関連は使わず ID で参照する
+// DD-DAT-01 SwiftData のモデル（スキーマ版 2）。関連は使わず ID で参照する
 
 @Model
 final class AccountEntity {
@@ -15,6 +15,10 @@ final class AccountEntity {
     var debitLabels: [String]
     var sortOrder: Int
     var isArchived: Bool
+    /// 締め日（0 は未設定）。スキーマ版 2 で追加（FR-BAL-12）
+    var billingClosingDay: Int = 0
+    var billingPaymentMonthOffset: Int = 0
+    var billingPaymentDay: Int = 0
 
     init(_ a: Account) {
         id = a.id
@@ -26,6 +30,7 @@ final class AccountEntity {
         debitLabels = a.debitLabels
         sortOrder = a.sortOrder
         isArchived = a.isArchived
+        setBilling(a.billing)
     }
 
     func update(_ a: Account) {
@@ -37,12 +42,23 @@ final class AccountEntity {
         debitLabels = a.debitLabels
         sortOrder = a.sortOrder
         isArchived = a.isArchived
+        setBilling(a.billing)
+    }
+
+    private func setBilling(_ b: CardBilling?) {
+        billingClosingDay = b?.closingDay ?? 0
+        billingPaymentMonthOffset = b?.paymentMonthOffset ?? 0
+        billingPaymentDay = b?.paymentDay ?? 0
     }
 
     var domain: Account {
-        Account(id: id, name: name, kind: AccountKind(rawValue: kind) ?? .bank, issuerKey: issuerKey,
-                mailAliases: mailAliases, debitAccountId: debitAccountId, debitLabels: debitLabels,
-                sortOrder: sortOrder, isArchived: isArchived)
+        let billing = billingClosingDay > 0
+            ? CardBilling(closingDay: billingClosingDay, paymentMonthOffset: billingPaymentMonthOffset,
+                          paymentDay: billingPaymentDay)
+            : nil
+        return Account(id: id, name: name, kind: AccountKind(rawValue: kind) ?? .bank, issuerKey: issuerKey,
+                       mailAliases: mailAliases, debitAccountId: debitAccountId, debitLabels: debitLabels,
+                       billing: billing, sortOrder: sortOrder, isArchived: isArchived)
     }
 }
 
@@ -290,9 +306,44 @@ final class RawMailEntity {
     }
 }
 
-// DR-06 スキーマの版
+// DR-06 スキーマの版。版 1 → 2 は口座に締め日・引落日の列を足しただけなので、自動の移行で足りる
 enum KakeiboSchemaV1: VersionedSchema {
     static let versionIdentifier = Schema.Version(1, 0, 0)
+    static var models: [any PersistentModel.Type] {
+        [KakeiboSchemaV1.AccountEntity.self, CategoryEntity.self, TagEntity.self, TransactionEntity.self,
+         BudgetEntity.self, BudgetAlertLogEntity.self, BalanceAnchorEntity.self, RawMailEntity.self]
+    }
+
+    /// 版 1 の口座（締め日・引落日の列がない）。移行の試験（IT-022）でも使う
+    @Model
+    final class AccountEntity {
+        @Attribute(.unique) var id: UUID
+        var name: String
+        var kind: String
+        var issuerKey: String?
+        var mailAliases: [String]
+        var debitAccountId: UUID?
+        var debitLabels: [String]
+        var sortOrder: Int
+        var isArchived: Bool
+
+        init(id: UUID, name: String, kind: String, issuerKey: String? = nil, mailAliases: [String] = [],
+             debitAccountId: UUID? = nil, debitLabels: [String] = [], sortOrder: Int = 0, isArchived: Bool = false) {
+            self.id = id
+            self.name = name
+            self.kind = kind
+            self.issuerKey = issuerKey
+            self.mailAliases = mailAliases
+            self.debitAccountId = debitAccountId
+            self.debitLabels = debitLabels
+            self.sortOrder = sortOrder
+            self.isArchived = isArchived
+        }
+    }
+}
+
+enum KakeiboSchemaV2: VersionedSchema {
+    static let versionIdentifier = Schema.Version(2, 0, 0)
     static var models: [any PersistentModel.Type] {
         [AccountEntity.self, CategoryEntity.self, TagEntity.self, TransactionEntity.self, BudgetEntity.self,
          BudgetAlertLogEntity.self, BalanceAnchorEntity.self, RawMailEntity.self]
@@ -300,6 +351,8 @@ enum KakeiboSchemaV1: VersionedSchema {
 }
 
 enum KakeiboMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [KakeiboSchemaV1.self] }
-    static var stages: [MigrationStage] { [] }
+    static var schemas: [any VersionedSchema.Type] { [KakeiboSchemaV1.self, KakeiboSchemaV2.self] }
+    static var stages: [MigrationStage] {
+        [.lightweight(fromVersion: KakeiboSchemaV1.self, toVersion: KakeiboSchemaV2.self)]
+    }
 }

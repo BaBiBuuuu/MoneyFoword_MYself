@@ -144,11 +144,8 @@ final class IntegrationTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appending(path: "it-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let schema = Schema(versionedSchema: KakeiboSchemaV1.self)
         func open() throws -> SwiftDataLedgerStore {
-            let config = ModelConfiguration(schema: schema, url: dir.appending(path: "Kakeibo.store"))
-            return SwiftDataLedgerStore(modelContainer: try ModelContainer(for: schema, migrationPlan: KakeiboMigrationPlan.self,
-                                                                          configurations: config))
+            SwiftDataLedgerStore(modelContainer: try StoreLocation.makeContainer(url: dir.appending(path: "Kakeibo.store")))
         }
         let t = Transaction(occurredAt: now, amount: 777, type: .cardSpend)
         do {
@@ -424,5 +421,117 @@ final class IntegrationTests: XCTestCase {
         await data.ensureLoaded(aug)
         inAug = await data.transactions(in: aug)
         XCTAssertEqual(inAug.map(\.id), [old.id])
+    }
+
+    // MARK: IT-019〜021 カードの請求・使えるお金・データを消す（SRS 1.3）
+
+    func test_IT019_カードの締め日と引落日を保存して読み戻せる() async throws {
+        let card = Account(name: "Olive", kind: .card, billing: CardBilling(closingDay: 15, paymentMonthOffset: 2, paymentDay: 4))
+        let none = Account(name: "未設定", kind: .card)
+        var c = ChangeSet()
+        c.upsertAccounts = [card, none]
+        try await store.commit(c)
+        var accounts = try await store.accounts()
+        XCTAssertEqual(accounts.first { $0.id == card.id }?.billing, card.billing)
+        XCTAssertNil(accounts.first { $0.id == none.id }?.billing)
+        // 外すと未設定に戻る
+        var cleared = card
+        cleared.billing = nil
+        c = ChangeSet()
+        c.upsertAccounts = [cleared]
+        try await store.commit(c)
+        accounts = try await store.accounts()
+        XCTAssertNil(accounts.first { $0.id == card.id }?.billing)
+    }
+
+    func test_IT020_スキーマ版1のストアを版2に移行してもデータが残る() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "it-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "Kakeibo.store")
+        let accountId = UUID()
+        let t = Transaction(occurredAt: now, amount: 4_321, type: .cardSpend, accountId: accountId)
+        do {
+            // 版 1 のアプリが作ったストア
+            let schema = Schema(versionedSchema: KakeiboSchemaV1.self)
+            let v1 = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, url: url))
+            let context = ModelContext(v1)
+            context.insert(KakeiboSchemaV1.AccountEntity(id: accountId, name: "Olive", kind: "card", issuerKey: "smbc-card",
+                                                         debitLabels: ["ミツイスミトモカード"]))
+            context.insert(TransactionEntity(t))
+            try context.save()
+        }
+        let migrated = SwiftDataLedgerStore(modelContainer: try StoreLocation.makeContainer(url: url))
+        let accounts = try await migrated.accounts()
+        XCTAssertEqual(accounts.map(\.id), [accountId])
+        XCTAssertEqual(accounts.first?.debitLabels, ["ミツイスミトモカード"])
+        XCTAssertNil(accounts.first?.billing)
+        let txs = try await migrated.transactions(.all)
+        XCTAssertEqual(txs.map(\.amount), [4_321])
+        // 移行後は締め日を保存できる
+        var a = accounts[0]
+        a.billing = CardBilling(closingDay: 31, paymentMonthOffset: 1, paymentDay: 26)
+        var c = ChangeSet()
+        c.upsertAccounts = [a]
+        try await migrated.commit(c)
+        let saved = try await migrated.accounts()
+        XCTAssertEqual(saved.first?.billing, a.billing)
+    }
+
+    func test_IT021_請求額を入れ事前通知で直し_使えるお金を出し_取引を消す() async throws {
+        let bank = Account(name: "三井住友銀行", kind: .bank, issuerKey: "smbc-bank", sortOrder: 0)
+        let olive = Account(name: "Olive", kind: .card, issuerKey: "smbc-card", mailAliases: ["Olive/クレジット"],
+                            debitAccountId: bank.id, debitLabels: ["ミツイスミトモカード"], sortOrder: 1)
+        var c = ChangeSet()
+        c.upsertAccounts = [bank, olive]
+        c.upsertCategories = DefaultCategories.all
+        c.insertAnchors = [BalanceAnchor(accountId: bank.id, at: jst("2026-12-01 09:00"), amount: 200_000)]
+        c.upsertTransactions = [
+            Transaction(occurredAt: jst("2026-11-20 12:00"), amount: 10_000, type: .cardSpend, accountId: olive.id),
+            Transaction(occurredAt: jst("2026-12-10 12:00"), amount: 3_000, type: .cardSpend, accountId: olive.id)
+        ]
+        try await store.commit(c)
+
+        // 起動時に発信元の初期値（月末締め・翌月 26 日）が入る
+        let env1 = AppEnvironment(container: container, store: store, notifier: SilentNotifier(),
+                                  clock: FixedClock(now: jst("2026-12-15 09:00")))
+        await env1.prepare()
+        let card = try await store.accounts().first { $0.id == olive.id }
+        XCTAssertEqual(card?.billing, CardBilling(closingDay: 31, paymentMonthOffset: 1, paymentDay: 26))
+
+        // 明細を見て 12 月引落分を入れる → 引落予定日 12/26 は土曜なので 12/28
+        let manual = try await env1.updater.setCardBillAmount(cardId: olive.id, dueMonth: YearMonth(year: 2026, month: 12),
+                                                              amount: 10_500)
+        XCTAssertEqual(manual.occurredAt, jst("2026-12-28"))
+
+        // 事前通知が届くと同じ引落を直す
+        let env2 = AppEnvironment(container: container, store: store, notifier: SilentNotifier(),
+                                  clock: FixedClock(now: jst("2026-12-25 09:05")))
+        let outcome = await env2.importService.importMail(sample("smbc-debit-notice"))
+        XCTAssertEqual(outcome.transactionId, manual.id)
+        let payments = try await store.transactions(TransactionQuery(types: [.cardPayment]))
+        XCTAssertEqual(payments.map(\.amount), [52_000])
+
+        // 画面のデータ: 銀行 200,000 − 引落予定（確定 52,000 ＋ 集計中 3,000）
+        let data = await LedgerData(env: env2)
+        await data.reload()
+        let money = await data.availableMoney
+        XCTAssertEqual(money.bankTotal, 200_000)
+        XCTAssertEqual(money.cards, ScheduledDebit(confirmed: 52_000, unconfirmed: 3_000))
+        XCTAssertEqual(money.available, 145_000)
+        let found = await data.account(olive.id)
+        let savedCard = try XCTUnwrap(found)
+        let bills = await data.bills(savedCard)
+        XCTAssertEqual(bills.map(\.status), [.confirmed, .open])
+
+        // 取引を消しても口座とカードの設定は残る
+        try await env2.maintenance.reset(.transactions)
+        let left = try await store.transactions(.all)
+        XCTAssertTrue(left.isEmpty)
+        let accounts = try await store.accounts()
+        XCTAssertEqual(Set(accounts.map(\.id)), [bank.id, olive.id])
+        XCTAssertNotNil(accounts.first { $0.id == olive.id }?.billing)
+        let anchors = try await store.anchors(accountId: bank.id)
+        XCTAssertTrue(anchors.isEmpty)
     }
 }

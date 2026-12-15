@@ -6,6 +6,7 @@
     "accountKind": "card",
     "defaultAccountName": "三井住友カード",
     "defaultDebitLabels": ["ミツイスミトモカード", "SMBCカード"],
+    "defaultBilling": { "closingDay": 31, "paymentMonthOffset": 1, "paymentDay": 26 },
     "guide": "Vpass または三井住友銀行アプリで「ご利用通知サービス」を申し込んでください。Olive はクレジットモードの利用だけが通知されます。"
   },
   {
@@ -15,6 +16,7 @@
     "accountKind": "card",
     "defaultAccountName": "JRE CARD",
     "defaultDebitLabels": ["ビユーカード", "ビューカード"],
+    "defaultBilling": { "closingDay": 31, "paymentMonthOffset": 2, "paymentDay": 4 },
     "guide": "ビューカードのアプリで「ご利用通知サービス」を申し込んでください。反映は翌々日以降です。"
   },
   {

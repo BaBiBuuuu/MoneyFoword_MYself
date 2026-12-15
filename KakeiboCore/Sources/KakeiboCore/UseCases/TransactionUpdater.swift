@@ -37,9 +37,16 @@ public struct TransactionDraft: Equatable, Sendable {
     }
 }
 
-public enum UpdateError: Error, Equatable, Sendable {
+public enum UpdateError: Error, Equatable, Sendable, LocalizedError {
     case notFound
     case invalid(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .notFound: return "見つかりませんでした"
+        case .invalid(let m): return m
+        }
+    }
 }
 
 /// DD-UPD-01 取引の更新
@@ -309,4 +316,91 @@ public struct TransactionUpdater: Sendable {
         try await store.commit(c)
         return tag
     }
+
+    // MARK: カードの請求（FR-BAL-14, FR-BAL-15）
+
+    private func billingCard(_ cardId: UUID) async throws -> (Account, CardBilling) {
+        guard let card = try await store.accounts().first(where: { $0.id == cardId }), card.kind == .card else {
+            throw UpdateError.notFound
+        }
+        guard let billing = card.billing else { throw UpdateError.invalid("カードの締め日と引落日を設定してください") }
+        return (card, billing)
+    }
+
+    /// 確定した請求額を入れる。その請求のカード代金があれば直し、なければ引落口座から作る（FR-BAL-14）
+    @discardableResult
+    public func setCardBillAmount(cardId: UUID, dueMonth: YearMonth, amount: Yen, debitDate: Date? = nil) async throws -> Transaction {
+        guard amount >= 0 else { throw UpdateError.invalid("金額は 0 以上で入れてください") }
+        let (card, billing) = try await billingCard(cardId)
+        let cal = clock.calendar
+        let now = clock.now
+        let period = BillingSchedule.period(dueMonth: dueMonth, billing: billing, calendar: cal)
+        let date = cal.startOfDay(for: debitDate ?? period.dueDate)
+        guard abs(cal.dayDifference(from: period.dueDate, to: date)) <= CardBillCalculator.matchWindowDays else {
+            throw UpdateError.invalid("引落日は引落予定日の前後 \(CardBillCalculator.matchWindowDays) 日以内で入れてください")
+        }
+        let window = CardBillCalculator.matchWindowDays + 1
+        let nearby = try await store.transactions(TransactionQuery(
+            occurredFrom: cal.date(byAdding: .day, value: -window - 31, to: period.dueDate),
+            occurredTo: cal.date(byAdding: .day, value: window + 31, to: period.dueDate),
+            accountIds: [cardId], types: [.cardPayment]))
+        let existing = nearby.filter {
+            $0.transferAccountId == cardId
+                && CardBillCalculator.dueMonth(of: $0, billing: billing, calendar: cal) == dueMonth
+        }.min { $0.createdAt < $1.createdAt }
+
+        var t: Transaction
+        if let e = existing {
+            t = e
+        } else {
+            guard let bank = card.debitAccountId else { throw UpdateError.invalid("カードの引落口座を設定してください") }
+            let category = try await store.categories().category(key: DefaultCategories.cardPaymentKey)?.id
+            let label = card.debitLabels.first
+            t = Transaction(id: makeId(), occurredAt: date, effectiveAt: date, amount: amount, type: .cardPayment,
+                            status: .scheduled, accountId: bank, transferAccountId: cardId,
+                            merchant: label ?? card.name, debitLabel: label, categoryId: category,
+                            createdAt: now, updatedAt: now)
+        }
+        t.amount = amount
+        t.amountNeedsInput = false
+        t.occurredAt = date
+        t.effectiveAt = date
+        if t.status == .failed || t.status == .confirmed { t.status = .scheduled }
+        t.updatedAt = now
+        var c = ChangeSet()
+        c.upsertTransactions = [t]
+        try await store.commit(c)
+        return t
+    }
+
+    /// メールで届かなかった支出をその請求に足す（FR-BAL-15）。既定では家計簿の支出に入れない
+    @discardableResult
+    public func addCardShortfall(cardId: UUID, dueMonth: YearMonth, amount: Yen, countAsExpense: Bool = false,
+                                 memo: String = "") async throws -> Transaction {
+        guard amount > 0 else { throw UpdateError.invalid("金額を入れてください") }
+        let (_, billing) = try await billingCard(cardId)
+        let cal = clock.calendar
+        let now = clock.now
+        let period = BillingSchedule.period(dueMonth: dueMonth, billing: billing, calendar: cal)
+        // 利用期間の中の日時にする（今が期間内なら今、そうでなければ最終日の 12:00）
+        let occurredAt: Date
+        if now >= period.start && now < period.end {
+            occurredAt = now
+        } else {
+            let lastDay = cal.date(byAdding: .day, value: -1, to: period.end) ?? period.start
+            occurredAt = cal.date(byAdding: .hour, value: 12, to: lastDay) ?? lastDay
+        }
+        let category = try await store.categories().category(key: DefaultCategories.uncategorizedKey)?.id
+        let t = Transaction(id: makeId(), occurredAt: occurredAt, effectiveAt: manualEffectiveAt(for: occurredAt),
+                            amount: amount, type: .cardSpend, status: .confirmed, accountId: cardId,
+                            merchant: Self.shortfallMerchant, categoryId: category, memo: memo,
+                            excluded: !countAsExpense, createdAt: now, updatedAt: now)
+        var c = ChangeSet()
+        c.upsertTransactions = [t]
+        try await store.commit(c)
+        return t
+    }
+
+    /// FR-BAL-15 で足した支出の店名
+    public static let shortfallMerchant = "メールで届かなかった分"
 }

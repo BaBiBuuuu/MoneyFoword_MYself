@@ -9,7 +9,7 @@ typealias LedgerTransaction = KakeiboCore.Transaction
 
 /// 画面が読むデータ（保存のたびに読み直す。DD-DAT-02）。
 /// 取引は全件ではなく、画面が使う範囲だけを読む（NFR-04）:
-/// 表示中の月とその前月、口座ごとの最新の基準点より後、予定・未済・仮、要入力
+/// 表示中の月とその前月、口座ごとの最新の基準点より後、締め日のあるカードの直近 6 か月、予定・未済・仮、要入力
 @MainActor
 @Observable
 final class LedgerData {
@@ -51,6 +51,11 @@ final class LedgerData {
             for a in accounts {
                 let anchor = anchors.filter { $0.accountId == a.id }.max { $0.at < $1.at }
                 queries.append(TransactionQuery(effectiveAfter: anchor?.at, accountIds: [a.id]))
+                // 請求（BR-17）は引落月が 2 か月前の分まで見るので、その利用期間まで読む
+                if a.kind == .card, a.billing != nil {
+                    let from = current.adding(months: -(CardBillCalculator.lookbackMonths + 4)).start(in: calendar)
+                    queries.append(TransactionQuery(occurredFrom: from, accountIds: [a.id]))
+                }
             }
             queries.append(TransactionQuery(statuses: [.scheduled, .failed, .provisional]))
             queries.append(TransactionQuery(needsInput: true))
@@ -148,6 +153,25 @@ final class LedgerData {
     func unpaid(_ card: Account) -> Yen {
         BalanceCalculator.cardUnpaid(cardId: card.id, anchor: latestAnchor(card.id),
                                      transactions: transactions.filter { $0.involves(card.id) }, now: now)
+    }
+
+    /// カードの請求（BR-17）。引落月が 2 か月前の分から
+    func bills(_ card: Account) -> [CardBill] {
+        let from = currentMonth.adding(months: -CardBillCalculator.lookbackMonths)
+        return CardBillCalculator.bills(card: card, transactions: transactions.filter { $0.involves(card.id) },
+                                        now: now, calendar: calendar, from: from)
+    }
+
+    /// カードの引落予定（BR-18）
+    func scheduled(_ card: Account) -> ScheduledDebit {
+        CardBillCalculator.scheduled(card: card, anchor: latestAnchor(card.id),
+                                     transactions: transactions.filter { $0.involves(card.id) }, now: now, calendar: calendar)
+    }
+
+    /// 使えるお金（FR-BAL-16, BR-18）
+    var availableMoney: AvailableMoney {
+        AvailableMoneyCalculator.compute(accounts: activeAccounts, anchors: anchors, transactions: transactions,
+                                         now: now, calendar: calendar)
     }
 
     func nextDebit(_ card: Account) -> Transaction? {

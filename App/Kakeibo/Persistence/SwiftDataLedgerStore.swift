@@ -222,7 +222,7 @@ actor SwiftDataLedgerStore: LedgerStore {
 /// DD-APP-02 ストアの場所と保護レベル（NFR-02）
 enum StoreLocation {
     static func makeContainer(inMemory: Bool = false) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: KakeiboSchemaV1.self)
+        let schema = Schema(versionedSchema: KakeiboSchemaV2.self)
         let config: ModelConfiguration
         if inMemory {
             config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
@@ -236,6 +236,13 @@ enum StoreLocation {
             try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: dir.path)
             config = ModelConfiguration(schema: schema, url: dir.appending(path: "Kakeibo.store"))
         }
+        return try ModelContainer(for: schema, migrationPlan: KakeiboMigrationPlan.self, configurations: config)
+    }
+
+    /// 指定した場所のストアを、最新の版に移行して開く（移行の試験に使う）
+    static func makeContainer(url: URL) throws -> ModelContainer {
+        let schema = Schema(versionedSchema: KakeiboSchemaV2.self)
+        let config = ModelConfiguration(schema: schema, url: url)
         return try ModelContainer(for: schema, migrationPlan: KakeiboMigrationPlan.self, configurations: config)
     }
 }

@@ -72,3 +72,42 @@ public enum DebitLabelLearner {
         return c
     }
 }
+
+/// DD-REC-04 手入力の請求額と口座引落の事前通知（BR-17）
+public enum ManualCardPaymentMatcher {
+    /// 同じカードの、元メールのないカード代金で、取引日の差が 10 日以内のもの（差が小さく古いもの）
+    public static func match(notice: Transaction, candidates: [Transaction], calendar: Calendar) -> Transaction? {
+        guard notice.type == .cardPayment, let cardId = notice.transferAccountId else { return nil }
+        let window = CardBillCalculator.matchWindowDays
+        return candidates.filter { c in
+            c.type == .cardPayment && c.transferAccountId == cardId && c.rawMailId == nil && c.id != notice.id
+                && abs(calendar.dayDifference(from: c.occurredAt, to: notice.occurredAt)) <= window
+        }.min { a, b in
+            let da = abs(calendar.dayDifference(from: a.occurredAt, to: notice.occurredAt))
+            let db = abs(calendar.dayDifference(from: b.occurredAt, to: notice.occurredAt))
+            if da != db { return da < db }
+            if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
+            return a.id.uuidString < b.id.uuidString
+        }
+    }
+
+    /// 手入力の引落を通知の値で直す（ID・カテゴリ・タグ・メモは残す）
+    public static func apply(notice: Transaction, onto manual: Transaction, now: Date) -> Transaction {
+        var t = manual
+        // 通知に金額がなければ、手入力の金額を残す
+        if !notice.amountNeedsInput {
+            t.amount = notice.amount
+            t.amountNeedsInput = false
+        }
+        t.occurredAt = notice.occurredAt
+        t.effectiveAt = notice.effectiveAt
+        t.status = notice.status
+        t.accountId = notice.accountId
+        t.debitLabel = notice.debitLabel
+        if !notice.merchant.isEmpty { t.merchant = notice.merchant }
+        t.rawMailId = notice.rawMailId
+        t.templateId = notice.templateId
+        t.updatedAt = now
+        return t
+    }
+}

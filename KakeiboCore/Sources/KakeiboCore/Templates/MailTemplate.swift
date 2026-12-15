@@ -91,6 +91,8 @@ public struct Issuer: Codable, Equatable, Sendable, Identifiable {
     public var accountKind: AccountKind
     public var defaultAccountName: String
     public var defaultDebitLabels: [String]
+    /// 自動で作るカードの締め日・引落日（FR-BAL-12）
+    public var defaultBilling: CardBilling?
     public var guide: String?
 
     public var id: String { key }

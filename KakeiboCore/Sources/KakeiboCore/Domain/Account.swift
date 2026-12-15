@@ -29,6 +29,8 @@ public struct Account: Identifiable, Codable, Hashable, Sendable {
     public var debitAccountId: UUID?
     /// 引落の内容名リスト（カードのみ）
     public var debitLabels: [String]
+    /// 締め日・引落日（カードのみ。nil は未設定で BR-11 の未払い額を使う）
+    public var billing: CardBilling?
     public var sortOrder: Int
     public var isArchived: Bool
 
@@ -40,6 +42,7 @@ public struct Account: Identifiable, Codable, Hashable, Sendable {
         mailAliases: [String] = [],
         debitAccountId: UUID? = nil,
         debitLabels: [String] = [],
+        billing: CardBilling? = nil,
         sortOrder: Int = 0,
         isArchived: Bool = false
     ) {
@@ -50,6 +53,7 @@ public struct Account: Identifiable, Codable, Hashable, Sendable {
         self.mailAliases = mailAliases
         self.debitAccountId = debitAccountId
         self.debitLabels = debitLabels
+        self.billing = billing
         self.sortOrder = sortOrder
         self.isArchived = isArchived
     }

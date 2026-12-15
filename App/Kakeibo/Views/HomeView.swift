@@ -43,15 +43,33 @@ struct HomeView: View {
         return .accentColor
     }
 
+    /// 使えるお金（FR-BAL-10, FR-BAL-16）
     @ViewBuilder private var balanceSection: some View {
-        if !data.banks.isEmpty {
-            let total: Int = data.banks.reduce(0) { $0 + data.balance($1) }
-            Section("推定残高") {
+        if !data.banks.isEmpty || !data.cards.isEmpty {
+            let money = data.availableMoney
+            Section {
                 ForEach(data.banks) { a in
                     LabeledContent(a.name, value: data.balance(a).yen)
                 }
-                LabeledContent("合計", value: total.yen)
+                LabeledContent("銀行の合計", value: money.bankTotal.yen)
                     .bold()
+                ForEach(data.cards) { c in
+                    LabeledContent(c.name, value: (-data.scheduled(c).total).yen)
+                }
+                LabeledContent("カードの引落予定", value: (-money.cards.total).yen)
+                    .bold()
+                if money.cards.total != 0 {
+                    Text("確定 \(money.cards.confirmed.yen) ／ 未確定 \(money.cards.unconfirmed.yen)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                LabeledContent("使えるお金", value: money.available.yen)
+                    .font(.title3.bold())
+                    .foregroundStyle(money.available < 0 ? Color.red : Color.primary)
+                NavigationLink("資産の推移") { NetWorthView() }
+            } header: {
+                Text("使えるお金")
+            } footer: {
+                Text("銀行の推定残高の合計から、まだ引き落とされていないカードの代金を引いた額です。")
             }
         }
     }
