@@ -1,0 +1,29 @@
+[
+  {
+    "key": "smbc-card",
+    "name": "三井住友カード（Olive のクレジットモードを含む）",
+    "senders": ["statement@vpass.ne.jp"],
+    "accountKind": "card",
+    "defaultAccountName": "三井住友カード",
+    "defaultDebitLabels": ["ミツイスミトモカード", "SMBCカード"],
+    "guide": "Vpass または三井住友銀行アプリで「ご利用通知サービス」を申し込んでください。Olive はクレジットモードの利用だけが通知されます。"
+  },
+  {
+    "key": "jre-card",
+    "name": "JRE CARD（ビューカード）",
+    "senders": ["viewcard@mail.viewsnet.jp"],
+    "accountKind": "card",
+    "defaultAccountName": "JRE CARD",
+    "defaultDebitLabels": ["ビユーカード", "ビューカード"],
+    "guide": "ビューカードのアプリで「ご利用通知サービス」を申し込んでください。反映は翌々日以降です。"
+  },
+  {
+    "key": "smbc-bank",
+    "name": "三井住友銀行",
+    "senders": ["smbc_service@dn.smbc.co.jp"],
+    "accountKind": "bank",
+    "defaultAccountName": "三井住友銀行",
+    "defaultDebitLabels": [],
+    "guide": "SMBC ダイレクトで、振込入金・口座引落・出金・取引受付完了の通知を受け取る設定にしてください。振込入金のお知らせには金額が載らないため、通知から金額を入力します。"
+  }
+]

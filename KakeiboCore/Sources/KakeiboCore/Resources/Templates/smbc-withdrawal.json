@@ -1,0 +1,20 @@
+{
+  "id": "smbc-withdrawal",
+  "version": 1,
+  "issuer": "smbc-bank",
+  "match": {
+    "senders": ["smbc_service@dn.smbc.co.jp"],
+    "subjectContains": ["出金"]
+  },
+  "action": "record",
+  "record": {
+    "type": "withdrawal",
+    "merchantFields": ["description"],
+    "defaultMerchant": "出金",
+    "defaultCategory": "cash.atm"
+  },
+  "fields": {
+    "amount": { "regex": "(?:お?出金金額|お?取引金額|金額)\\s*:\\s*(-?[\\d,]+)円", "required": true },
+    "description": { "regex": "(?:お?取引内容|内容)\\s*:\\s*([^\\n]+)" }
+  }
+}

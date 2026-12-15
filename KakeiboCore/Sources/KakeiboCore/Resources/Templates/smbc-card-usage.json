@@ -1,0 +1,26 @@
+{
+  "id": "smbc-card-usage",
+  "version": 1,
+  "issuer": "smbc-card",
+  "match": {
+    "senders": ["statement@vpass.ne.jp"],
+    "subjectContains": ["ご利用のお知らせ"]
+  },
+  "action": "record",
+  "record": {
+    "type": "cardSpend",
+    "status": "confirmed",
+    "merchantFields": ["merchant"],
+    "merchantPlaceholderPattern": "^(Visa|VISA|Mastercard|JCB)?加盟店$",
+    "defaultCategory": "uncategorized",
+    "categoryRules": [
+      { "pattern": "(JR|鉄道|電鉄|メトロ|地下鉄|都営交通)", "category": "transport.train" }
+    ]
+  },
+  "fields": {
+    "cardName": { "regex": "([^\\n。]+?)についてカードの利用内容" },
+    "datetime": { "regex": "ご利用日時\\s*:\\s*(\\d{4}/\\d{1,2}/\\d{1,2} \\d{1,2}:\\d{2})", "formats": ["yyyy/M/d H:mm"], "required": true },
+    "merchant": { "regex": "ご利用日時\\s*:[^\\n]*\\n([\\s\\S]{1,80}?)\\s*(-?[\\d,]+)円[ \\t]*$", "group": 1, "joinLines": true },
+    "amount": { "regex": "ご利用日時\\s*:[^\\n]*\\n([\\s\\S]{1,80}?)\\s*(-?[\\d,]+)円[ \\t]*$", "group": 2, "required": true }
+  }
+}

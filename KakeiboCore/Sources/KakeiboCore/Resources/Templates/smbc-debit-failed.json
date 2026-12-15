@@ -1,0 +1,18 @@
+{
+  "id": "smbc-debit-failed",
+  "version": 1,
+  "issuer": "smbc-bank",
+  "priority": 10,
+  "match": {
+    "senders": ["smbc_service@dn.smbc.co.jp"],
+    "subjectContains": ["未済", "残高不足"]
+  },
+  "action": "record",
+  "record": { "type": "debitFailed" },
+  "fields": {
+    "date": { "regex": "(?<!再)お?引落日\\s*:\\s*(\\d{4}年\\d{1,2}月\\d{1,2}日|\\d{4}/\\d{1,2}/\\d{1,2})", "formats": ["yyyy年M月d日", "yyyy/M/d"], "required": true },
+    "amount": { "regex": "お?引落金額\\s*:\\s*(-?[\\d,]+)円", "required": true },
+    "description": { "regex": "(?:お?引落内容|内容)\\s*:\\s*([^\\n]+)", "required": true },
+    "redebitDate": { "regex": "再引落(?:予定)?日\\s*:\\s*(\\d{4}年\\d{1,2}月\\d{1,2}日|\\d{4}/\\d{1,2}/\\d{1,2})", "formats": ["yyyy年M月d日", "yyyy/M/d"], "required": true }
+  }
+}

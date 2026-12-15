@@ -1,0 +1,21 @@
+{
+  "id": "jre-card-sokuho",
+  "version": 1,
+  "issuer": "jre-card",
+  "match": {
+    "senders": ["viewcard@mail.viewsnet.jp"],
+    "subjectContains": ["速報"]
+  },
+  "action": "record",
+  "record": {
+    "type": "cardSpend",
+    "status": "provisional",
+    "defaultMerchant": "JRE CARD(速報)",
+    "defaultCategory": "uncategorized"
+  },
+  "fields": {
+    "cardName": { "regex": "カード名称?\\s*:\\s*([^\\n]+)" },
+    "datetime": { "regex": "ご?利用日時\\s*:\\s*(\\d{4}/\\d{1,2}/\\d{1,2} \\d{1,2}:\\d{2})", "formats": ["yyyy/M/d H:mm"], "required": true },
+    "amount": { "regex": "ご?利用金額\\s*:\\s*(-?[\\d,]+)円", "required": true }
+  }
+}

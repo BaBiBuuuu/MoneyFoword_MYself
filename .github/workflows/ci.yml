@@ -1,0 +1,41 @@
+# DD-CI-01 / SAD AD-11
+# unit-tests: KakeiboCore の単体試験（swift test）
+# integration-tests: アプリの結合試験（シミュレータ）
+# ipa: 署名なし IPA（AltServer で実機に入れる）
+name: CI
+
+on:
+  push:
+    branches: [main, "dev/**"]
+  pull_request:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: Unit tests
+        working-directory: KakeiboCore
+        run: |
+          set -o pipefail
+          swift test --parallel --xunit-output ../unit-tests.xml 2>&1 | tee ../unit-tests.log
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: |
+            unit-tests.xml
+            unit-tests.log

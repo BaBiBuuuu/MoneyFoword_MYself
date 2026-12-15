@@ -1,0 +1,244 @@
+import XCTest
+@testable import KakeiboCore
+
+/// DD-PAR-01〜06、DD-TPL-03〜05、DD-HSH-01〜02
+final class ParsingTests: XCTestCase {
+
+    // MARK: DD-PAR-01 正規化
+
+    func test_UT001_全角英数記号を半角にする() {
+        XCTAssertEqual(TextNormalizer.normalize("Ｏｌｉｖｅ／クレジット"), "Olive/クレジット")
+        XCTAssertEqual(TextNormalizer.normalize("ご利用日時：2026/12/14"), "ご利用日時:2026/12/14")
+        XCTAssertEqual(TextNormalizer.normalize("（買物）１００円"), "(買物)100円")
+    }
+
+    func test_UT002_半角カナを全角にする() {
+        XCTAssertEqual(TextNormalizer.normalize("ﾐﾂｲｽﾐﾄﾓｶｰﾄﾞ"), "ミツイスミトモカード")
+    }
+
+    func test_UT003_改行と空白と空行をそろえる() {
+        XCTAssertEqual(TextNormalizer.normalize("a\r\n\r\n\r\n\r\n  b　 \t c  \rd"), "a\n\nb c\nd")
+    }
+
+    func test_UT004_HTMLのタグと文字参照を除く() {
+        let html = "<html><body><p>A&amp;B</p><td>1&nbsp;円</td><script>var x = 1;</script>&#65;&#x42;</body></html>"
+        XCTAssertEqual(TextNormalizer.normalize(html), "A&B\n1 円\nAB")
+    }
+
+    func test_UT005_ゼロ幅文字を消す() {
+        XCTAssertEqual(TextNormalizer.normalize("a\u{200B}b\u{FEFF}c"), "abc")
+    }
+
+    func test_UT006_比較用キーは空白なし大文字() {
+        XCTAssertEqual(TextNormalizer.key("ﾐﾂｲ ｽﾐﾄﾓ"), "ミツイスミトモ")
+        XCTAssertEqual(TextNormalizer.key("smbc カード"), "SMBCカード")
+    }
+
+    func test_UT007_HTMLでない本文の不等号は残す() {
+        XCTAssertEqual(TextNormalizer.normalize("1 < 2 > 0"), "1 < 2 > 0")
+    }
+
+    // MARK: DD-PAR-02 差出人
+
+    func test_UT008_差出人アドレスを取り出す() {
+        XCTAssertEqual(SenderAddress.extract("三井住友カード <statement@vpass.ne.jp>"), "statement@vpass.ne.jp")
+        XCTAssertEqual(SenderAddress.extract("SMBC_service@dn.smbc.co.jp"), "smbc_service@dn.smbc.co.jp")
+        XCTAssertEqual(SenderAddress.extract("  X@Y.jp "), "x@y.jp")
+        XCTAssertEqual(SenderAddress.extract("No Address"), "no address")
+    }
+
+    // MARK: DD-PAR-05 値の変換
+
+    func test_UT009_金額を変換する() {
+        XCTAssertEqual(AmountParser.parse("1,280"), 1280)
+        XCTAssertEqual(AmountParser.parse("100円"), 100)
+        XCTAssertEqual(AmountParser.parse("▲500"), -500)
+        XCTAssertEqual(AmountParser.parse("-1,000"), -1000)
+        XCTAssertEqual(AmountParser.parse("１，２８０円"), 1280)
+        XCTAssertNil(AmountParser.parse("abc"))
+        XCTAssertNil(AmountParser.parse(""))
+        XCTAssertNil(AmountParser.parse("12.5"))
+    }
+
+    func test_UT010_年のある日時を変換する() {
+        let r = jst("2026-12-01 00:00")
+        XCTAssertEqual(DateParser.parse("2026/12/14 10:30", formats: ["yyyy/M/d H:mm"], receivedAt: r), jst("2026-12-14 10:30"))
+        XCTAssertEqual(DateParser.parse("2027年1月5日", formats: ["yyyy/M/d", "yyyy年M月d日"], receivedAt: r), jst("2027-01-05"))
+        XCTAssertEqual(DateParser.parse("2026/12/14  10:30", formats: ["yyyy/M/d H:mm"], receivedAt: r), jst("2026-12-14 10:30"))
+    }
+
+    func test_UT011_年のない日付は受信日時に近い年にする() {
+        XCTAssertEqual(DateParser.parse("1/5", formats: ["M/d"], receivedAt: jst("2026-12-28 10:00")), jst("2027-01-05"))
+        XCTAssertEqual(DateParser.parse("12/28", formats: ["M/d"], receivedAt: jst("2027-01-03 10:00")), jst("2026-12-28"))
+        XCTAssertEqual(DateParser.parse("6/1", formats: ["M/d"], receivedAt: jst("2026-06-03 10:00")), jst("2026-06-01"))
+    }
+
+    func test_UT012_不正な日付は変換しない() {
+        XCTAssertNil(DateParser.parse("2026/13/40", formats: ["yyyy/M/d"], receivedAt: jst("2026-12-01")))
+        XCTAssertNil(DateParser.parse("あした", formats: ["yyyy/M/d"], receivedAt: jst("2026-12-01")))
+    }
+
+    // MARK: DD-PAR-04 項目の抽出
+
+    func test_UT013_キャプチャ番号と行の連結と件名を扱う() throws {
+        let rule = MailTemplate.FieldRule(regex: "店:([\\s\\S]+?) (\\d+)円", group: 1, dotAll: nil, joinLines: true,
+                                          formats: nil, required: nil, source: nil)
+        let re = try CompiledRegex(rule.regex)
+        XCTAssertEqual(FieldExtractor.extract(rule, regex: re, body: "店:モバイル(買\n物) 100円", subject: ""), "モバイル(買物)")
+        var amountRule = rule
+        amountRule.group = 2
+        XCTAssertEqual(FieldExtractor.extract(amountRule, regex: re, body: "店:A 100円", subject: ""), "100")
+        let subjectRule = MailTemplate.FieldRule(regex: "【(.+?)】", group: nil, dotAll: nil, joinLines: nil,
+                                                 formats: nil, required: nil, source: .subject)
+        XCTAssertEqual(FieldExtractor.extract(subjectRule, regex: try CompiledRegex(subjectRule.regex),
+                                              body: "", subject: "【三井住友銀行】お知らせ"), "三井住友銀行")
+        XCTAssertNil(FieldExtractor.extract(rule, regex: re, body: "一致しない", subject: ""))
+    }
+
+    // MARK: DD-TPL-03〜05 カタログ
+
+    func test_UT014_同梱テンプレートを読める() {
+        let c = Fixtures.catalog
+        XCTAssertEqual(c.templates.count, 9)
+        XCTAssertEqual(Set(c.issuers.map(\.key)), ["smbc-card", "jre-card", "smbc-bank"])
+        XCTAssertTrue(c.isRegisteredSender("statement@vpass.ne.jp"))
+        XCTAssertFalse(c.isRegisteredSender("someone@example.com"))
+    }
+
+    func test_UT015_priorityの大きいテンプレートを先に試す() {
+        let ids = Fixtures.catalog.templates(forSender: "smbc_service@dn.smbc.co.jp").map(\.template.id)
+        XCTAssertEqual(ids.first, "smbc-debit-failed")
+        XCTAssertEqual(ids.count, 5)
+    }
+
+    func test_UT016_不正なテンプレートは理由つきで読込エラー() throws {
+        let issuers = Data(#"[{"key":"x","name":"X","senders":["a@b.c"],"accountKind":"card","defaultAccountName":"X","defaultDebitLabels":[]}]"#.utf8)
+        let bad = Data(#"""
+        {"id":"bad","version":1,"issuer":"nope","match":{"senders":["a@b.c"]},"action":"record",
+         "record":{"type":"debit","defaultCategory":"no.such","reconcile":{"replaces":"ghost","dateWindowDays":1,"amountTolerance":0.1}},
+         "fields":{"amount":{"regex":"(["}}}
+        """#.utf8)
+        guard case .failure(let e) = TemplateCatalog.load(templateFiles: [("bad.json", bad)], issuerData: issuers) else {
+            return XCTFail("読込エラーになるはず")
+        }
+        let text = e.description
+        XCTAssertTrue(text.contains("issuer nope がない"), text)
+        XCTAssertTrue(text.contains("正規表現をコンパイルできない"), text)
+        XCTAssertTrue(text.contains("fields.scheduledDate が必要"), text)
+        XCTAssertTrue(text.contains("defaultCategory no.such がない"), text)
+        XCTAssertTrue(text.contains("reconcile.replaces ghost がない"), text)
+    }
+
+    func test_UT017_同じIDは版の大きい方を使う() {
+        let issuers = Data(#"[{"key":"x","name":"X","senders":["a@b.c"],"accountKind":"card","defaultAccountName":"X","defaultDebitLabels":[]}]"#.utf8)
+        func t(_ v: Int) -> Data {
+            Data(#"{"id":"t","version":\#(v),"issuer":"x","match":{"senders":["a@b.c"],"subjectContains":["v\#(v)"]},"action":"ignore","fields":{}}"#.utf8)
+        }
+        guard case .success(let c) = TemplateCatalog.load(templateFiles: [("1.json", t(1)), ("2.json", t(2)), ("0.json", t(1))], issuerData: issuers) else {
+            return XCTFail()
+        }
+        XCTAssertEqual(c.templates.count, 1)
+        XCTAssertEqual(c.templates[0].template.version, 2)
+    }
+
+    func test_UT018_すべての見本が想定のテンプレートで解析される() {
+        let expected: [String: String] = [
+            "smbc-card-usage": "parsed:smbc-card-usage", "smbc-card-usage-html": "parsed:smbc-card-usage",
+            "smbc-card-usage-visa": "parsed:smbc-card-usage", "smbc-card-threshold": "ignored:smbc-card-threshold",
+            "smbc-deposit": "parsed:smbc-deposit", "jre-card-sokuho": "parsed:jre-card-sokuho",
+            "jre-card-kakuho": "parsed:jre-card-kakuho", "smbc-debit-notice": "parsed:smbc-debit-notice",
+            "smbc-debit-failed": "parsed:smbc-debit-failed", "smbc-withdrawal": "parsed:smbc-withdrawal",
+            "smbc-transfer-accepted": "parsed:smbc-transfer-accepted"
+        ]
+        let samples = SampleMails.all()
+        XCTAssertEqual(samples.count, expected.count)
+        for s in samples {
+            let got: String
+            switch TemplateEngine.parse(s.mailInput, catalog: Fixtures.catalog) {
+            case .parsed(let p): got = "parsed:" + p.template.id
+            case .ignored(let id): got = "ignored:" + id
+            case .notApplicable: got = "notApplicable"
+            case .failed(let id, let r): got = "failed:\(id ?? "-"):\(r)"
+            }
+            XCTAssertEqual(got, expected[s.id], s.id)
+        }
+    }
+
+    // MARK: DD-PAR-03 / 06 解析
+
+    func test_UT019_Oliveの実メール書式を解析する() {
+        let p = Fixtures.parsed(Fixtures.sample("smbc-card-usage"))
+        XCTAssertEqual(p.amount, 500)
+        XCTAssertEqual(p.occurredAt, jst("2026-12-14 08:15"))
+        XCTAssertEqual(p.fields["merchant"], "モバイルPASMOチャージ(買物)")
+        XCTAssertEqual(p.fields["cardName"], "Olive/クレジット")
+        XCTAssertEqual(p.issuer.key, "smbc-card")
+    }
+
+    func test_UT020_HTML形式の本文を解析する() {
+        let p = Fixtures.parsed(Fixtures.sample("smbc-card-usage-html"))
+        XCTAssertEqual(p.amount, 1280)
+        XCTAssertEqual(p.fields["merchant"], "セブン-イレブン テスト店")
+        XCTAssertEqual(p.occurredAt, jst("2026-12-14 12:15"))
+    }
+
+    func test_UT021_未登録の差出人は対象外() {
+        let m = Fixtures.mail(sender: "news@example.com", subject: "ご利用のお知らせ", body: "x")
+        XCTAssertEqual(TemplateEngine.parse(m, catalog: Fixtures.catalog), .notApplicable)
+    }
+
+    func test_UT022_登録済みの差出人で件名が合わなければ失敗() {
+        let m = Fixtures.mail(subject: "キャンペーンのお知らせ", body: "x")
+        XCTAssertEqual(TemplateEngine.parse(m, catalog: Fixtures.catalog), .failed(templateId: nil, reason: .noTemplateForSubject))
+    }
+
+    func test_UT023_取込しないテンプレートは対象外() {
+        XCTAssertEqual(TemplateEngine.parse(Fixtures.sample("smbc-card-threshold"), catalog: Fixtures.catalog),
+                       .ignored(templateId: "smbc-card-threshold"))
+    }
+
+    func test_UT024_必須項目がなければ失敗() {
+        let m = Fixtures.mail(body: "Olive/クレジットについてカードの利用内容をお知らせします。\nご利用日時:2026/12/14 10:30\n店名だけ")
+        guard case .failed(let id, .missingField(let f)) = TemplateEngine.parse(m, catalog: Fixtures.catalog) else {
+            return XCTFail()
+        }
+        XCTAssertEqual(id, "smbc-card-usage")
+        XCTAssertEqual(f, "amount")
+    }
+
+    func test_UT025_金額のない振込入金は金額なしで解析される() {
+        let p = Fixtures.parsed(Fixtures.sample("smbc-deposit"))
+        XCTAssertEqual(p.template.id, "smbc-deposit")
+        XCTAssertNil(p.amount)
+    }
+
+    func test_UT026_未済通知の引落日を再引落日と取り違えない() {
+        let p = Fixtures.parsed(Fixtures.sample("smbc-debit-failed"))
+        XCTAssertEqual(p.template.id, "smbc-debit-failed")
+        XCTAssertEqual(p.occurredAt, jst("2026-12-26"))
+        XCTAssertEqual(p.redebitDate, jst("2027-01-05"))
+        XCTAssertEqual(p.amount, 52000)
+        XCTAssertEqual(p.fields["description"], "ミツイスミトモカード")
+    }
+
+    // MARK: DD-HSH-01〜02
+
+    func test_UT027_SHA256がテストベクタと一致する() {
+        XCTAssertEqual(SHA256.hexDigest(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        XCTAssertEqual(SHA256.hexDigest("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        XCTAssertEqual(SHA256.hexDigest("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+                       "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+        XCTAssertEqual(SHA256.hexDigest(String(repeating: "a", count: 1000)).count, 64)
+    }
+
+    func test_UT028_メールのハッシュ() {
+        let a = Fixtures.mail(sender: "三井住友カード <statement@vpass.ne.jp>", body: "本文")
+        let b = Fixtures.mail(sender: "statement@vpass.ne.jp", body: "本文")
+        let c = Fixtures.mail(sender: "statement@vpass.ne.jp", body: "本文2")
+        let d = Fixtures.mail(sender: "statement@vpass.ne.jp", body: "本文", at: jst("2026-12-14 12:00:01"))
+        XCTAssertEqual(MailHasher.hash(a), MailHasher.hash(b))
+        XCTAssertNotEqual(MailHasher.hash(b), MailHasher.hash(c))
+        XCTAssertNotEqual(MailHasher.hash(b), MailHasher.hash(d))
+        XCTAssertEqual(MailHasher.hash(b).count, 64)
+    }
+}

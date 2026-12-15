@@ -1,0 +1,20 @@
+{
+  "id": "smbc-deposit",
+  "version": 1,
+  "issuer": "smbc-bank",
+  "match": {
+    "senders": ["smbc_service@dn.smbc.co.jp"],
+    "subjectContains": ["振込入金のお知らせ"]
+  },
+  "action": "record",
+  "record": {
+    "type": "deposit",
+    "status": "confirmed",
+    "amountRequired": false,
+    "defaultMerchant": "振込入金",
+    "defaultCategory": "income.other"
+  },
+  "fields": {
+    "amount": { "regex": "(?:お?振込金額|ご?入金金額|入金額)\\s*:\\s*(-?[\\d,]+)円" }
+  }
+}

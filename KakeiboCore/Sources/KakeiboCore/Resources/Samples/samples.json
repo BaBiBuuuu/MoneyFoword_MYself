@@ -1,0 +1,90 @@
+[
+  {
+    "id": "smbc-card-usage",
+    "title": "三井住友カード ご利用のお知らせ（Olive）",
+    "sender": "三井住友カード <statement@vpass.ne.jp>",
+    "subject": "ご利用のお知らせ【三井住友カード】",
+    "receivedAt": "2026-12-13T23:17:41Z",
+    "body": "テスト 様\nＯｌｉｖｅ／クレジットについてカードの利用内容をお知らせします。\nご利用内容\nご利用日時：2026/12/14 08:15\nモバイルＰＡＳＭＯチャージ（買\n物） 500円\n（見本のメールです）"
+  },
+  {
+    "id": "smbc-card-usage-html",
+    "title": "三井住友カード ご利用のお知らせ（HTML 形式）",
+    "sender": "statement@vpass.ne.jp",
+    "subject": "ご利用のお知らせ【三井住友カード】",
+    "receivedAt": "2026-12-14T03:20:00Z",
+    "body": "<html><body><p>テスト 様</p><p>Ｏｌｉｖｅ／クレジットについてカードの利用内容をお知らせします。</p><table><tr><td>ご利用日時：2026/12/14 12:15<br>セブン－イレブン&nbsp;テスト店</td><td>1,280円</td></tr></table></body></html>"
+  },
+  {
+    "id": "smbc-card-usage-visa",
+    "title": "三井住友カード ご利用のお知らせ（店名なし）",
+    "sender": "statement@vpass.ne.jp",
+    "subject": "ご利用のお知らせ【三井住友カード】",
+    "receivedAt": "2026-12-14T05:00:00Z",
+    "body": "テスト 様\nＯｌｉｖｅ／クレジットについてカードの利用内容をお知らせします。\nご利用日時：2026/12/14 13:58\nＶｉｓａ加盟店\n3,300円"
+  },
+  {
+    "id": "smbc-card-threshold",
+    "title": "三井住友カード 一定金額到達のお知らせ",
+    "sender": "statement@vpass.ne.jp",
+    "subject": "一定金額到達のお知らせ【三井住友カード】",
+    "receivedAt": "2026-12-12T21:00:00Z",
+    "body": "テスト 様\n（見本）ご利用累計金額のお知らせ\nご利用累計金額\n75,000円\n（2026/12/13時点）\n通知設定金額 70,000円\n対象カード Ｏｌｉｖｅ／クレジット"
+  },
+  {
+    "id": "smbc-deposit",
+    "title": "三井住友銀行 振込入金のお知らせ",
+    "sender": "三井住友銀行 <SMBC_service@dn.smbc.co.jp>",
+    "subject": "【三井住友銀行】振込入金のお知らせ",
+    "receivedAt": "2026-12-14T02:00:00Z",
+    "body": "テスト　テストさま\n（見本）振込入金がありました。金額はこのメールには書かれていません。"
+  },
+  {
+    "id": "jre-card-sokuho",
+    "title": "JRE CARD ご利用通知（速報）※書式は仮",
+    "sender": "viewcard@mail.viewsnet.jp",
+    "subject": "【JRE CARD】ご利用通知（速報）",
+    "receivedAt": "2026-12-10T09:31:00Z",
+    "body": "カード名称：ＪＲＥ ＣＡＲＤ\nご利用者：本人\nご利用日時：2026/12/10 18:30\nご利用区分：店舗・国内\nご利用金額：1,000円"
+  },
+  {
+    "id": "jre-card-kakuho",
+    "title": "JRE CARD ご利用通知（確報）※書式は仮",
+    "sender": "viewcard@mail.viewsnet.jp",
+    "subject": "【JRE CARD】ご利用通知（確報）",
+    "receivedAt": "2026-12-12T00:10:00Z",
+    "body": "カード名称：ＪＲＥ ＣＡＲＤ\nご利用者：本人\nご利用日：2026/12/10\nご利用先：アトレテスト店\nご利用金額：980円"
+  },
+  {
+    "id": "smbc-debit-notice",
+    "title": "三井住友銀行 口座引落のお知らせ ※書式は仮",
+    "sender": "smbc_service@dn.smbc.co.jp",
+    "subject": "【三井住友銀行】口座引落のお知らせ",
+    "receivedAt": "2026-12-25T00:05:00Z",
+    "body": "お引落予定日：2026年12月26日\nお引落金額：52,000円\nお引落内容：ﾐﾂｲｽﾐﾄﾓｶｰﾄﾞ"
+  },
+  {
+    "id": "smbc-debit-failed",
+    "title": "三井住友銀行 口座引落未済のお知らせ ※書式は仮",
+    "sender": "smbc_service@dn.smbc.co.jp",
+    "subject": "【三井住友銀行】口座引落未済のお知らせ",
+    "receivedAt": "2026-12-26T10:00:00Z",
+    "body": "お引落日：2026年12月26日\nお引落金額：52,000円\nお引落内容：ﾐﾂｲｽﾐﾄﾓｶｰﾄﾞ\n再引落日：2027年1月5日"
+  },
+  {
+    "id": "smbc-withdrawal",
+    "title": "三井住友銀行 出金のお知らせ ※書式は仮",
+    "sender": "smbc_service@dn.smbc.co.jp",
+    "subject": "【三井住友銀行】キャッシュカード出金のお知らせ",
+    "receivedAt": "2026-12-15T03:00:00Z",
+    "body": "お取引内容：ＡＴＭ出金\nお取引金額：20,000円"
+  },
+  {
+    "id": "smbc-transfer-accepted",
+    "title": "三井住友銀行 取引受付完了のお知らせ ※書式は仮",
+    "sender": "smbc_service@dn.smbc.co.jp",
+    "subject": "【三井住友銀行】お取引受付完了のお知らせ",
+    "receivedAt": "2026-12-15T04:00:00Z",
+    "body": "お取引内容：振込\nお振込金額：15,000円"
+  }
+]

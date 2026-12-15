@@ -1,0 +1,224 @@
+import XCTest
+@testable import KakeiboCore
+
+/// DD-IMP-01〜03、DD-NTC-01（KakeiboCore 内の結合。保存先はメモリ）
+final class ImportTests: XCTestCase {
+    var store: InMemoryLedgerStore!
+    var notifier: RecordingNotifier!
+    var now = jst("2026-12-15 09:00")
+
+    override func setUp() {
+        store = InMemoryLedgerStore()
+        notifier = RecordingNotifier()
+    }
+
+    func useCase(catalog: TemplateCatalog? = Fixtures.catalog, showAmount: Bool = true) -> ImportUseCase {
+        ImportUseCase(store: store, notifier: notifier, clock: FixedClock(now: now), catalog: catalog,
+                      settings: { CoreSettings(showAmountInNotification: showAmount) })
+    }
+
+    func allTransactions() async throws -> [Transaction] {
+        try await store.transactions(.all).sorted { $0.createdAt < $1.createdAt }
+    }
+
+    func test_UT062_Oliveのメールを取り込んで記録し通知する() async throws {
+        let outcome = await useCase().execute(Fixtures.sample("smbc-card-usage"))
+        guard case .recorded(let id, let summary, let needsInput) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertFalse(needsInput)
+        XCTAssertEqual(summary, "Olive/クレジット 500円 モバイルPASMOチャージ(買物)")
+        XCTAssertEqual(outcome.message, "記録しました: Olive/クレジット 500円 モバイルPASMOチャージ(買物)")
+        let t = try await store.transaction(id: id)
+        XCTAssertEqual(t?.amount, 500)
+        XCTAssertNotNil(t?.rawMailId)
+        let raw = try await store.rawMail(id: t!.rawMailId!)
+        XCTAssertEqual(raw?.result, .success)
+        XCTAssertEqual(raw?.transactionId, id)
+        XCTAssertEqual(raw?.templateId, "smbc-card-usage")
+        let accounts = try await store.accounts()
+        XCTAssertEqual(accounts.map(\.name), ["Olive/クレジット"])
+        let notices = await notifier.recorded
+        XCTAssertEqual(notices, [RecordedNotice(transactionId: id, title: "Olive/クレジット",
+                                                body: "500円 モバイルPASMOチャージ(買物) → 未分類", needsInput: false)])
+        let commits = await store.commitCount
+        XCTAssertEqual(commits, 1)
+    }
+
+    func test_UT063_同じメールは重複として何もしない() async throws {
+        let uc = useCase()
+        _ = await uc.execute(Fixtures.sample("smbc-card-usage"))
+        let second = await uc.execute(Fixtures.sample("smbc-card-usage"))
+        XCTAssertEqual(second, .duplicate)
+        XCTAssertEqual(second.message, "取込済みのメールです")
+        let txs = try await allTransactions()
+        XCTAssertEqual(txs.count, 1)
+        let raws = try await store.rawMails(inboxOnly: false)
+        XCTAssertEqual(raws.count, 1)
+    }
+
+    func test_UT064_通知の金額を隠す設定() async throws {
+        _ = await useCase(showAmount: false).execute(Fixtures.sample("smbc-card-usage"))
+        let notices = await notifier.recorded
+        XCTAssertEqual(notices.first?.body, "モバイルPASMOチャージ(買物) → 未分類")
+    }
+
+    func test_UT065_振込入金は金額要入力で記録して入力を促す() async throws {
+        let outcome = await useCase().execute(Fixtures.sample("smbc-deposit"))
+        guard case .recorded(_, let summary, true) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(summary, "三井住友銀行 振込入金")
+        XCTAssertEqual(outcome.message, "記録しました（金額・店名を入力してください）: 三井住友銀行 振込入金")
+        let notices = await notifier.recorded
+        XCTAssertEqual(notices.first?.body, "振込入金がありました。長押しして金額を入力してください")
+        XCTAssertEqual(notices.first?.needsInput, true)
+    }
+
+    func test_UT066_一定金額到達は対象外としてログだけ残す() async throws {
+        let outcome = await useCase().execute(Fixtures.sample("smbc-card-threshold"))
+        XCTAssertEqual(outcome, .ignored)
+        let raws = try await store.rawMails(inboxOnly: false)
+        XCTAssertEqual(raws.map(\.result), [.ignored])
+        XCTAssertEqual(raws.first?.templateId, "smbc-card-threshold")
+        let txs = try await allTransactions()
+        XCTAssertTrue(txs.isEmpty)
+        let recorded = await notifier.recorded
+        let unparsed = await notifier.unparsed
+        XCTAssertTrue(recorded.isEmpty)
+        XCTAssertTrue(unparsed.isEmpty)
+    }
+
+    func test_UT067_解析できないメールは未解析トレイに入れて通知する() async throws {
+        let m = Fixtures.mail(subject: "キャンペーンのお知らせ", body: "本文")
+        let outcome = await useCase().execute(m)
+        XCTAssertEqual(outcome, .failed(reason: .noTemplateForSubject))
+        XCTAssertEqual(outcome.message, "解析できませんでした。未解析トレイを確認してください")
+        let inbox = try await store.rawMails(inboxOnly: true)
+        XCTAssertEqual(inbox.count, 1)
+        XCTAssertEqual(inbox.first?.failureReason, "対応するテンプレートがありません")
+        XCTAssertEqual(inbox.first?.body, "本文")
+        let unparsed = await notifier.unparsed
+        XCTAssertEqual(unparsed, [UnparsedNotice(rawMailId: inbox[0].id, title: "未解析のメールがあります", body: "キャンペーンのお知らせ")])
+    }
+
+    func test_UT068_テンプレートを読めていなければ失敗として残す() async throws {
+        let outcome = await useCase(catalog: nil).execute(Fixtures.sample("smbc-card-usage"))
+        XCTAssertEqual(outcome, .failed(reason: .catalogUnavailable))
+        let inbox = try await store.rawMails(inboxOnly: true)
+        XCTAssertEqual(inbox.count, 1)
+    }
+
+    func test_UT069_保存に失敗したら取引を残さず未解析に回す() async throws {
+        await store.setFailNextCommit(true)
+        let outcome = await useCase().execute(Fixtures.sample("smbc-card-usage"))
+        guard case .failed(.storeError) = outcome else { return XCTFail("\(outcome)") }
+        let txs = try await allTransactions()
+        XCTAssertTrue(txs.isEmpty)
+        let inbox = try await store.rawMails(inboxOnly: true)
+        XCTAssertEqual(inbox.count, 1)
+        XCTAssertNil(inbox.first?.transactionId)
+    }
+
+    func test_UT070_確報で速報を確定する() async throws {
+        let uc = useCase()
+        guard case .recorded(let pid, _, _) = await uc.execute(Fixtures.sample("jre-card-sokuho")) else { return XCTFail() }
+        let outcome = await uc.execute(Fixtures.sample("jre-card-kakuho"))
+        guard case .reconciled(let id, let summary) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(id, pid)
+        XCTAssertEqual(summary, "JRE CARD 980円 アトレテスト店")
+        let txs = try await allTransactions()
+        XCTAssertEqual(txs.count, 1)
+        XCTAssertEqual(txs[0].status, .confirmed)
+        XCTAssertEqual(txs[0].amount, 980)
+        XCTAssertEqual(txs[0].effectiveAt, jst("2026-12-10 18:31"))
+        let notices = await notifier.recorded
+        XCTAssertEqual(notices.last?.body, "確定 980円 アトレテスト店")
+    }
+
+    func test_UT071_速報がなければ確報を新しく記録する() async throws {
+        let outcome = await useCase().execute(Fixtures.sample("jre-card-kakuho"))
+        guard case .recorded = outcome else { return XCTFail("\(outcome)") }
+        let txs = try await allTransactions()
+        XCTAssertEqual(txs.first?.status, .confirmed)
+    }
+
+    func test_UT072_未済通知で引落を未済にする() async throws {
+        let uc = useCase()
+        _ = await uc.execute(Fixtures.sample("smbc-card-usage"))     // カード（内容名あり）を作る
+        guard case .recorded(let debitId, _, _) = await uc.execute(Fixtures.sample("smbc-debit-notice")) else { return XCTFail() }
+        let debit = try await store.transaction(id: debitId)
+        XCTAssertEqual(debit?.type, .cardPayment)
+        let outcome = await uc.execute(Fixtures.sample("smbc-debit-failed"))
+        guard case .debitFailed(let id, let summary) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(id, debitId)
+        XCTAssertEqual(summary, "三井住友銀行 52,000円 ミツイスミトモカード（再引落 1/5）")
+        let t = try await store.transaction(id: id)
+        XCTAssertEqual(t?.status, .failed)
+        XCTAssertEqual(t?.occurredAt, jst("2027-01-05"))
+    }
+
+    func test_UT073_未済通知に一致する引落がなければ未解析() async throws {
+        let outcome = await useCase().execute(Fixtures.sample("smbc-debit-failed"))
+        XCTAssertEqual(outcome, .failed(reason: .noMatchingDebit))
+        let inbox = try await store.rawMails(inboxOnly: true)
+        XCTAssertEqual(inbox.first?.templateId, "smbc-debit-failed")
+    }
+
+    func test_UT074_未登録の差出人は対象外() async throws {
+        let outcome = await useCase().execute(Fixtures.mail(sender: "news@example.com", body: "x"))
+        XCTAssertEqual(outcome, .ignored)
+        let unparsed = await notifier.unparsed
+        XCTAssertTrue(unparsed.isEmpty)
+    }
+
+    func test_UT075_予算に達したら1度だけ通知する() async throws {
+        now = jst("2026-12-14 14:30")
+        var c = ChangeSet()
+        let budget = Budget(amount: 3_000)
+        c.upsertBudgets = [budget]
+        try await store.commit(c)
+        let uc = useCase()
+        _ = await uc.execute(Fixtures.sample("smbc-card-usage"))        // 500
+        var budgets = await notifier.budgets
+        XCTAssertTrue(budgets.isEmpty)
+        _ = await uc.execute(Fixtures.sample("smbc-card-usage-visa"))   // 3,300 → 3,800 / 3,000
+        budgets = await notifier.budgets
+        XCTAssertEqual(budgets.map(\.threshold), [100])
+        XCTAssertEqual(budgets.first?.title, "予算を超えました")
+        XCTAssertEqual(budgets.first?.body, "全体: 3,800円 / 3,000円")
+        _ = await uc.execute(Fixtures.sample("smbc-card-usage-html"))
+        budgets = await notifier.budgets
+        XCTAssertEqual(budgets.count, 1)
+        let logs = try await store.alertLogs(month: YearMonth(year: 2026, month: 12))
+        XCTAssertEqual(Set(logs.map(\.threshold)), [80, 100])
+    }
+
+    func test_UT076_先月の取引では予算通知しない() async throws {
+        now = jst("2027-01-02 09:00")
+        var c = ChangeSet()
+        c.upsertBudgets = [Budget(amount: 1)]
+        try await store.commit(c)
+        _ = await useCase().execute(Fixtures.sample("smbc-card-usage"))
+        let budgets = await notifier.budgets
+        XCTAssertTrue(budgets.isEmpty)
+    }
+
+    func test_UT077_取込サービスは同時に来ても1件ずつ処理する() async throws {
+        let service = ImportService(useCase: useCase())
+        let mail = Fixtures.sample("smbc-card-usage")
+        let results = await withTaskGroup(of: ImportOutcome.self, returning: [ImportOutcome].self) { group in
+            for _ in 0..<5 { group.addTask { await service.importMail(mail) } }
+            var r: [ImportOutcome] = []
+            for await o in group { r.append(o) }
+            return r
+        }
+        XCTAssertEqual(results.filter { $0 == .duplicate }.count, 4)
+        let txs = try await allTransactions()
+        XCTAssertEqual(txs.count, 1)
+    }
+
+    func test_UT078_見本で試しても実データに保存しない() async throws {
+        let r = await SampleMails.trial(Fixtures.sample("smbc-card-usage"), catalog: Fixtures.catalog, now: now)
+        XCTAssertEqual(r.transaction?.amount, 500)
+        XCTAssertEqual(r.accounts.count, 1)
+        let txs = try await allTransactions()
+        XCTAssertTrue(txs.isEmpty)
+    }
+}

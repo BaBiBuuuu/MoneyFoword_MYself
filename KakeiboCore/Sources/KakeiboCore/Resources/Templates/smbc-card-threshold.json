@@ -1,0 +1,14 @@
+{
+  "id": "smbc-card-threshold",
+  "version": 1,
+  "issuer": "smbc-card",
+  "match": {
+    "senders": ["statement@vpass.ne.jp"],
+    "subjectContains": ["一定金額到達"]
+  },
+  "action": "ignore",
+  "fields": {
+    "cumulativeAmount": { "regex": "([\\d,]+)円\\s*\\(?(\\d{4}/\\d{1,2}/\\d{1,2})時点" },
+    "cardName": { "regex": "対象カード\\s*([^\\n]+)" }
+  }
+}

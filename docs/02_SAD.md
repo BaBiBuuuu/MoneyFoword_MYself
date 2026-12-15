@@ -3,9 +3,9 @@
 | 項目 | 内容 |
 | --- | --- |
 | 文書番号 | SAD-001 |
-| 版 | 1.1 |
+| 版 | 1.2 |
 | 作成日 | 2026-12-15 |
-| 上流 | [01_SRS.md](01_SRS.md)（SRS-001 1.1） |
+| 上流 | [01_SRS.md](01_SRS.md)（SRS-001 1.2） |
 | 次の文書 | 03_SDD.md |
 
 ## 改版履歴
@@ -13,6 +13,7 @@
 | 版 | 日付 | 内容 |
 | --- | --- | --- |
 | 1.0 | 2026-12-15 | 初版。TBD-09（通知からのカテゴリ変更）の扱いを AD-06 で決めた |
+| 1.2 | 2026-12-15 | 実機導入を AltServer に変更（AD-05, AD-11, 9 章） |
 | 1.1 | 2026-12-15 | SRS 1.1（実メールの反映）に合わせ、C-04 に正規化と「取込しない」テンプレート、C-06 に口座の自動作成と金額要入力、C-20 に金額の入力を加えた。13.1 節に FR-IMP-19〜22、FR-NTF-06・07、FR-REC-03 を追加 |
 
 ---
@@ -49,13 +50,13 @@ v1 までの全体を設計の対象にする。各コンポーネントには S
 | AD-02 | 規則（解析・照合・残高・集計・バックアップの変換・重複判定）を、Foundation だけに依存する Swift Package **KakeiboCore** に切り出す。KakeiboCore は SwiftData・UIKit・UserNotifications を import しない | 規則を iOS シミュレーターなしに `swift test` で試験できる。macOS の CI で速く回り、Swift for Windows を入れれば手元でも回せる | 規則をアプリ本体に置く: 試験にシミュレーターが要り、遅い | NFR-13, CON-08 |
 | AD-03 | KakeiboCore は値型のドメインモデルと、保存・通知・時計の**プロトコル**を持つ。SwiftData の `@Model` と通知の実装はアプリ側（アダプタ）に置き、プロトコルを実装する（ポートとアダプタ） | 規則が保存方法から独立し、単体試験ではメモリ上の偽物（フェイク）で置き換えられる | `@Model` を KakeiboCore で直接使う: Windows で動かず、試験にデータベースが要る | NFR-13 |
 | AD-04 | App Intent はアプリ本体のターゲットに置き、`openAppWhenRun = false` でアプリのプロセスをバックグラウンド起動して実行する | 画面と同じデータベースと同じコードをそのまま使える | App Intents 拡張に分ける: データベースの共有と同時書き込みの扱いが増える | FR-IMP-01, FR-IMP-02 |
-| AD-05 | データベースは App Group のコンテナに置き、ファイル保護を `completeUntilFirstUserAuthentication` にする | ロック中の取込で書き込める。v1 のウィジェット拡張から同じデータを読める | アプリ専用のコンテナ: v1 で移動が必要になる | NFR-02, FR-WGT-01 |
+| AD-05 | MVP ではデータベースと設定をアプリ自身のコンテナ（Application Support と標準の UserDefaults）に置き、ファイル保護を `completeUntilFirstUserAuthentication` にする。v1 でウィジェットを作るときに App Group のコンテナへ移す | ロック中の取込で書き込める。AltServer（無料の Apple ID）での署名では App Group の扱いに制約があるため、MVP では使わない | 最初から App Group: 無料の署名で入らない恐れがある | NFR-02, CON-08 |
 | AD-06 | 通知のアクションは 2 つ。「タグ・メモ追加」はテキスト入力のアクションで、アプリを開かずに処理する。「カテゴリ変更」はアプリを前面に開き、その取引のカテゴリ選択画面を直接出す（TBD-09 の MVP の扱いを確定）。v1 で通知の長押し画面（Notification Content Extension）の中で選べるようにする | MVP ではアプリ本体だけで作れ、拡張を足さずに済む | 最初から Content Extension: 拡張とデータ共有の作り込みが MVP では重い | FR-NTF-02, FR-NTF-03 |
 | AD-07 | 状態の時間変化（予定 → 確定、未済 → 確定、仮 → 未確定の表示）は保存せず、読むたびに現在時刻から求める（BR-04）。推定残高と未払い額も保存せず、基準点と取引から毎回計算する | バックグラウンドの定期処理に頼らずに済み、データの食い違いが起きない | 定期処理で状態を書き換える: iOS では実行時刻が保証されない | BR-04, BR-07, BR-11 |
 | AD-08 | 取込は「取込ログの保存」と「取引の作成・更新」を 1 つの保存単位で行う。失敗したら両方取り消し、取込ログだけを「失敗」として別に保存する | 途中の異常でデータを壊さない | 段階ごとに保存: 途中で止まると取引だけが残る | NFR-05 |
 | AD-09 | App Intent はエラーを投げずに必ず結果の文字列を返す。解析の失敗は未解析トレイと通知で知らせる | ショートカットのオートメーションが失敗表示で止まるのを避ける | エラーを投げる: 毎回ショートカットの失敗通知が出る | IF-01, FR-IMP-18 |
 | AD-10 | Xcode のプロジェクトファイルは XcodeGen の `project.yml` から CI 上で作る。プロジェクトファイルはリポジトリに入れない | Windows でもテキストで編集でき、差分が読める | `.xcodeproj` を手で管理: Mac なしでは編集できない | CON-08 |
-| AD-11 | CI は GitHub Actions の macOS ランナー。実機への配布は、App Store Connect API キーで署名・アップロードして TestFlight 経由で行う | Mac なしで、ビルド・試験・実機配布までできる | 手元の Mac: ない | CON-07, CON-08 |
+| AD-11 | CI は GitHub Actions の macOS ランナー。MVP の実機導入は、CI が作る署名なしの IPA（成果物）をダウンロードし、AltServer で署名して入れる。entitlement（権限）は使わない。v1 の公開時は App Store Connect API キーでの署名・アップロードを足す | Mac も有料の登録もなしに、ビルド・試験・実機導入までできる | 手元の Mac: ない。TestFlight: 有料の登録が要る | CON-07, CON-08 |
 | AD-12 | 外部ライブラリは使わない（SHA-256 も KakeiboCore 内に実装する） | 通信やデータ収集を持ち込まない。Windows でも同じコードが動く。CryptoKit は Windows にない | CryptoKit: Apple 以外で動かない。swift-crypto: 依存が増える | NFR-01, NFR-08, AD-02 |
 
 ---
@@ -172,10 +173,10 @@ flowchart LR
 | C-09 | 残高計算 | Core | 状態の時間変化（BR-04, BR-09）、推定残高（BR-07）、未払い額（BR-11）、次の引落予定、未確定の速報（BR-02）、純資産の推移（v1） | MVP |
 | C-10 | 自動分類 | Core | 店名ルールでカテゴリを決める。MVP は「交通費」など、テンプレートが指定するカテゴリだけを付ける | MVP（ルールは v1） |
 | C-11 | 通知アダプタ | App | 通知の許可、通知の組み立てと送信、アクションの登録、通知への応答の受け取り（AD-06）。予算・バックアップのリマインダーの送信 | MVP |
-| C-12 | 永続化アダプタ | App | SwiftData の `@Model` とスキーマの版、ドメインモデルとの変換、保存ポート（IFC-03）の実装、App Group と保護レベルの設定（AD-05） | MVP |
+| C-12 | 永続化アダプタ | App | SwiftData の `@Model` とスキーマの版、ドメインモデルとの変換、保存ポート（IFC-03）の実装、保存場所と保護レベルの設定（AD-05） | MVP |
 | C-13 | バックアップ変換 | Core | 全データ ⇔ バックアップ JSON（IF-04）、取引 → CSV（IF-05） | MVP |
 | C-14 | 重複判定 | Core | 差出人・受信日時・本文から SHA-256 を作る（FR-IMP-04） | MVP |
-| C-15 | 設定 | App | 通知に金額を出すか、元メールの保持日数、バックアップのリマインダー、最後に書き出した日。App Group の UserDefaults に置く | MVP |
+| C-15 | 設定 | App | 通知に金額を出すか、元メールの保持日数、バックアップのリマインダー、最後に書き出した日。標準の UserDefaults に置く（v1 で App Group へ） | MVP |
 | C-16 | 保守ユースケース / 起動時処理 | Core / App | 起動時・前面に戻ったとき・取込の後に、元メール本文の削除（DR-04）とバックアップのリマインダーの予約（FR-BAK-04）を行う | MVP |
 | C-17 | ウィジェット | Widget 拡張 | 今月の支出・予算の残り・直近の取引（FR-WGT-01） | v1 |
 | C-18 | テンプレート取得 | App | 配信されたテンプレート一覧を HTTPS で取得し C-05 に渡す（FR-TPL-03） | EXT |
@@ -381,10 +382,10 @@ sequenceDiagram
 
 | 項目 | 決定 | 由来 |
 | --- | --- | --- |
-| データベース | SwiftData（SQLite）。App Group コンテナ内の `Kakeibo.store` | AD-01, AD-05 |
+| データベース | SwiftData（SQLite）。Application Support/Kakeibo/`Kakeibo.store`（v1 で App Group へ移す） | AD-01, AD-05 |
 | ファイル保護 | `completeUntilFirstUserAuthentication` | NFR-02 |
 | iPhone のバックアップ | 対象に含める（除外フラグを付けない） | NFR-12 |
-| 設定 | App Group の UserDefaults | C-15 |
+| 設定 | 標準の UserDefaults | C-15 |
 | 同梱テンプレート | アプリバンドル内の `Templates/*.json`。KakeiboCore のリソースとして持ち、単体試験でも同じファイルを使う | FR-TPL-02 |
 
 ### 7.2 モデルの対応
@@ -450,12 +451,12 @@ flowchart TB
         PAGES["GitHub Pages<br/>テンプレート配信（EXT）"]
     end
     subgraph APPLE["Apple"]
-        ASC["App Store Connect<br/>TestFlight"]
+        ART["CI の成果物<br/>署名なし IPA"]
     end
     subgraph PHONE["iPhone（iOS 17 以上）"]
-        TF["TestFlight アプリ"]
+        ALTS["AltStore"]
         KAPP["Kakeibo.app<br/>＋ Widget 拡張（v1）"]
-        GRP[("App Group コンテナ<br/>Kakeibo.store")]
+        GRP[("アプリのコンテナ<br/>Kakeibo.store")]
         MAILAPP["純正メール"]
         SCAPP["ショートカット"]
     end
@@ -463,9 +464,10 @@ flowchart TB
     SRC -- push --> REPO
     SW -.-> SRC
     REPO --> CI
-    CI -- "署名・アップロード（API キー）" --> ASC
-    ASC --> TF
-    TF -- インストール --> KAPP
+    CI -- "xcodebuild（署名なし）" --> ART
+    ART -- ダウンロード --> ALTSV["AltServer（Windows）<br/>無料の Apple ID で署名"]
+    ALTSV -- インストール --> ALTS
+    ALTS -- "7 日ごとに更新" --> KAPP
     KAPP --- GRP
     MAILAPP --> SCAPP
     SCAPP --> KAPP
@@ -497,7 +499,7 @@ flowchart TB
 │  └─ KakeiboIntegrationTests/  結合試験（IT）
 └─ .github/workflows/
    ├─ ci.yml                 push のたびに UT と IT
-   └─ testflight.yml         手動で実行。TestFlight へ配布
+   （ci.yml の ipa ジョブが署名なし IPA を成果物として残す）
 ```
 
 `samples/` は個人情報を含みうるので、リポジトリを公開する場合は `.gitignore` に入れ、試験用には架空の値に置き換えた見本だけを `KakeiboCore/Tests` に置く。
@@ -510,11 +512,11 @@ flowchart LR
     P --> J2["IT ジョブ<br/>xcodegen → xcodebuild test<br/>iOS シミュレーター"]
     J1 & J2 --> OK{"すべて成功？"}
     OK -- はい --> MRG["main に取り込める"]
-    M["手動実行"] --> J3["配布ジョブ<br/>archive → 署名 → TestFlight へアップロード"]
-    J3 --> TF["実機でシステム試験"]
+    OK -- はい --> J3["IPA ジョブ<br/>iphoneos 向けに署名なしでビルド<br/>Kakeibo.ipa を成果物に"]
+    J3 --> TF["AltServer で実機に入れ<br/>システム試験"]
 ```
 
-配布ジョブに必要な秘密情報（App Store Connect API キーの ID・発行者 ID・鍵）は GitHub の Secrets に置く。これには Apple Developer Program の登録が要る（CON-07）。
+IPA は署名なしで作るので、CI に秘密情報は要らない。署名は AltServer が作者の Apple ID で行う（AD-11）。
 
 ---
 
@@ -524,7 +526,7 @@ flowchart LR
 | --- | --- | --- | --- | --- | --- |
 | 単体試験（UT） | KakeiboCore の各 DD | テンプレート JSON、見本メール | LedgerStore（メモリ上）、Notifier（記録するだけ）、Clock（固定） | CI の `swift test`（任意で Windows でも） | SDD |
 | 結合試験（IT） | IFC-01〜10 をまたぐ流れ | KakeiboCore、C-12（メモリ上の SwiftData）、C-02、C-11 の組み立て部分 | 通知センター（送信要求を記録する偽物）、Clock | CI の iOS シミュレーター | SAD（本書） |
-| システム試験（ST） | アプリ全体 | すべて（実際のメール、ショートカット、通知） | なし | 実機（TestFlight） | SRS |
+| システム試験（ST） | アプリ全体 | すべて（実際のメール、ショートカット、通知） | なし | 実機（AltServer で導入） | SRS |
 
 ```mermaid
 flowchart LR
@@ -575,7 +577,7 @@ flowchart LR
 
 | ID | リスク | 影響 | 対策 |
 | --- | --- | --- | --- |
-| RSK-01 | メール受信オートメーションが確認なしで動かない、または引数を渡せない（VER-01・02） | 自動取込が成り立たない | MVP の実装の最初に C-02 と最小の解析だけを TestFlight で実機に入れ、VER-01〜04 を先に確かめる |
+| RSK-01 | メール受信オートメーションが確認なしで動かない、または引数を渡せない（VER-01・02） | 自動取込が成り立たない | MVP の実装の最初に C-02 と最小の解析だけを AltServer で実機に入れ、VER-01〜04 を先に確かめる |
 | RSK-02 | バックグラウンド起動での取込が 1 秒を超える | オートメーションが打ち切られる恐れ | 起動時の処理を最小にする（C-16 の保守処理は取込では後回しにする）。システム試験で実測する |
 | RSK-03 | Mac がなく、ビルドエラーの確認が CI 頼みになる | 修正の往復が遅い | 規則を KakeiboCore に寄せる（AD-02）。Swift for Windows で手元でも KakeiboCore を試験できるようにする |
 | RSK-04 | JRE CARD の実メールが手に入らない（TBD-02） | 解析の正しさを実機まで確かめられない | 公式サイトの説明で仮テンプレートを作り、システム試験で作者の実メールを当てて直す。テンプレートだけの修正で済む（NFR-11） |

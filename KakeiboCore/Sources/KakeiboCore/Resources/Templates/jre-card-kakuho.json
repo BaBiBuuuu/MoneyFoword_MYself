@@ -1,0 +1,23 @@
+{
+  "id": "jre-card-kakuho",
+  "version": 1,
+  "issuer": "jre-card",
+  "match": {
+    "senders": ["viewcard@mail.viewsnet.jp"],
+    "subjectContains": ["確報"]
+  },
+  "action": "record",
+  "record": {
+    "type": "cardSpend",
+    "status": "confirmed",
+    "merchantFields": ["merchant"],
+    "defaultCategory": "uncategorized",
+    "reconcile": { "replaces": "jre-card-sokuho", "dateWindowDays": 3, "amountTolerance": 0.1 }
+  },
+  "fields": {
+    "cardName": { "regex": "カード名称?\\s*:\\s*([^\\n]+)" },
+    "date": { "regex": "ご?利用日\\s*:\\s*(\\d{4}/\\d{1,2}/\\d{1,2})", "formats": ["yyyy/M/d"], "required": true },
+    "merchant": { "regex": "(?:ご?利用先|加盟店名?)\\s*:\\s*([^\\n]+)" },
+    "amount": { "regex": "ご?利用金額\\s*:\\s*(-?[\\d,]+)円", "required": true }
+  }
+}

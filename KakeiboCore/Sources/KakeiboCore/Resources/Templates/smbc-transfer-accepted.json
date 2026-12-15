@@ -1,0 +1,20 @@
+{
+  "id": "smbc-transfer-accepted",
+  "version": 1,
+  "issuer": "smbc-bank",
+  "match": {
+    "senders": ["smbc_service@dn.smbc.co.jp"],
+    "subjectContains": ["受付完了"]
+  },
+  "action": "record",
+  "record": {
+    "type": "withdrawal",
+    "merchantFields": ["description"],
+    "defaultMerchant": "振込",
+    "defaultCategory": "uncategorized"
+  },
+  "fields": {
+    "amount": { "regex": "(?:お?振込金額|お?送金金額|お?取引金額|金額)\\s*:\\s*(-?[\\d,]+)円", "required": true },
+    "description": { "regex": "(?:お?取引内容|内容)\\s*:\\s*([^\\n]+)" }
+  }
+}

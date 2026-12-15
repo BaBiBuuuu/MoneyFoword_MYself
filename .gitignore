@@ -1,6 +1,6 @@
 # 実メールの見本（氏名・メールアドレスを含む。絶対に公開しない）
-sample/
-samples/
+/sample/
+/samples/
 
 # Xcode（project.yml から CI で生成する: SAD AD-10）
 *.xcodeproj/
@@ -17,3 +17,4 @@ Package.resolved
 # OS
 .DS_Store
 Thumbs.db
+App/Kakeibo/Info.plist

@@ -780,7 +780,7 @@ sequenceDiagram
 
     iOS->>App: 起動（前面 / インテント / 通知の応答）
     App->>Env: AppEnvironment.shared（初回だけ組み立て）
-    Env->>DB: App Group のストアを開く・保護レベルを設定
+    Env->>DB: Application Support のストアを開く・保護レベルを設定
     Env->>Env: 初期データの投入（DD-DAT-03）
     Env->>Env: TemplateCatalog を読む（DD-TPL-03）
     App->>NS: UNUserNotificationCenter.delegate を設定
@@ -795,13 +795,13 @@ sequenceDiagram
 | 項目 | 値 |
 | --- | --- |
 | ターゲット | `Kakeibo`（application、iOS 17.0）、`KakeiboIntegrationTests`（unit-test、ホストは Kakeibo） |
-| バンドル ID | `io.github.babibuuuu.kakeibo`（仮。TestFlight 配布時に確定） |
-| App Group | `group.io.github.babibuuuu.kakeibo` |
+| バンドル ID | `io.github.babibuuuu.kakeibo`（AltStore が署名時に Team ID を付け足す） |
+| App Group | 使わない（SAD AD-05。v1 で追加） |
 | 依存 | ローカルパッケージ `../KakeiboCore` |
-| データ保護の entitlement | `NSFileProtectionCompleteUntilFirstUserAuthentication` |
+| entitlement | なし（AltServer の無料署名に合わせる。保護レベルはファイル属性で設定） |
 | 表示名 | `Kakeibo`（TBD-12） |
 
-App Group のコンテナが取れない環境（署名なしのシミュレーターなど）では、アプリの Application Support に置く。
+ストアは `Application Support/Kakeibo/Kakeibo.store`。フォルダを作るときに `FileProtectionType.completeUntilFirstUserAuthentication` を属性として付ける（NFR-02）。
 
 ### 12.3 DD-DAT-01 SwiftData のモデル（スキーマ版 1）
 
@@ -871,7 +871,7 @@ struct ImportMailIntent: AppIntent {
 
 ### 12.9 DD-SET-01 `AppSettings`
 
-App Group の `UserDefaults` に置く。キー: `showAmountInNotification`、`rawMailRetentionDays`、`backupReminderEnabled`、`lastBackupExportAt`、`firstLaunchAt`。`CoreSettings` に変換して KakeiboCore に渡す。
+標準の `UserDefaults` に置く。キー: `showAmountInNotification`、`rawMailRetentionDays`、`backupReminderEnabled`、`lastBackupExportAt`、`firstLaunchAt`。`CoreSettings` に変換して KakeiboCore に渡す。
 
 ### 12.10 DD-UI 画面
 
@@ -897,7 +897,7 @@ App Group の `UserDefaults` に置く。キー: `showAmountInNotification`、`r
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | `unit-tests` | macOS ランナーで `swift test --package-path KakeiboCore --enable-code-coverage` |
 | 同上 | `integration-tests` | `brew install xcodegen` → `xcodegen --spec App/project.yml` → `xcodebuild test -scheme Kakeibo -destination 'platform=iOS Simulator,name=<既定の iPhone>' CODE_SIGNING_ALLOWED=NO` |
-| `.github/workflows/testflight.yml` | `deploy`（手動実行） | `xcodebuild archive` → `-exportArchive`。署名とアップロードは App Store Connect API キー（Secrets）を使う。Apple Developer Program の登録後に有効にする |
+| 同上 | `ipa` | 試験の 2 ジョブが通ったら、`xcodebuild build -sdk iphoneos CODE_SIGNING_ALLOWED=NO` でビルドし、`Payload/Kakeibo.app` を zip した `Kakeibo.ipa` を成果物として残す（AltServer で導入。SAD AD-11） |
 
 ---
 
