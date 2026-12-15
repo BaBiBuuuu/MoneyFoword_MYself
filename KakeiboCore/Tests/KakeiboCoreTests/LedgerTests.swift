@@ -118,7 +118,7 @@ final class LedgerTests: XCTestCase {
             tx(.cardSpend, 500, at: "2026-12-31 23:59", status: .provisional, category: conv),
             tx(.withdrawal, 2_000, at: "2026-12-05", category: train),
             tx(.otherDebit, 300, at: "2026-12-26", status: .scheduled, category: train),     // 予定は計上しない
-            tx(.otherDebit, 400, at: "2026-12-10", status: .failed, effective: "2027-01-05", category: train), // 未済も
+            tx(.otherDebit, 400, at: "2026-12-10", effective: "2027-01-05", status: .failed, category: train), // 未済も
             tx(.cardSpend, 9_000, at: "2026-12-02", category: food, excluded: true),          // 対象外
             tx(.cardPayment, 50_000, at: "2026-12-10", account: bank, transfer: card),         // カード代金は計上しない
             tx(.transfer, 10_000, at: "2026-12-10", account: bank, transfer: other),
@@ -131,8 +131,8 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(s.expense, 1_000 + 500 + 2_000 + 100)
         XCTAssertEqual(s.income, 300_000)
         XCTAssertEqual(s.balance, 300_000 - 3_600)
-        XCTAssertEqual(s.breakdown.map(\.categoryId), [Fixtures.category("transport"), Fixtures.category("food"), Fixtures.category("uncategorized")])
-        XCTAssertEqual(s.breakdown.map(\.amount), [2_000, 1_500, 100])
+        XCTAssertEqual(s.breakdown.map { $0.categoryId }, [Fixtures.category("transport"), Fixtures.category("food"), Fixtures.category("uncategorized")])
+        XCTAssertEqual(s.breakdown.map { $0.amount }, [2_000, 1_500, 100])
         XCTAssertEqual(s.breakdown[0].ratio, 2_000.0 / 3_600.0, accuracy: 1e-9)
         XCTAssertEqual(s.expense(ofMajor: Fixtures.category("food")), 1_500)
         XCTAssertEqual(s.expense(ofMajor: Fixtures.category("housing")), 0)
