@@ -301,4 +301,39 @@ final class IntegrationTests: XCTestCase {
         let still = try await store.rawMailExists(contentHash: "1")
         XCTAssertTrue(still)
     }
+
+    // MARK: IT-05 画面に渡す値・時計・同梱テンプレート（IFC-05, 06, 09）
+
+    func test_IT015_保存した取引から集計と残高を計算し時計で予定が確定に変わる() async throws {
+        let env = makeEnv()
+        await env.prepare()
+        _ = await env.importService.importMail(sample("smbc-card-usage"))       // カード支出 500
+        _ = await env.importService.importMail(sample("smbc-debit-notice"))     // 12/26 の引落予定 52,000
+        let accounts = try await store.accounts()
+        let bank = try XCTUnwrap(accounts.first { $0.kind == .bank })
+        let card = try XCTUnwrap(accounts.first { $0.kind == .card })
+        var a = ChangeSet()
+        a.insertAnchors = [BalanceAnchor(accountId: bank.id, at: jst("2026-12-01"), amount: 100_000)]
+        try await store.commit(a)
+        let txs = try await store.transactions(.all)
+        let categories = try await store.categories()
+        let anchor = try await store.latestAnchor(accountId: bank.id)
+        let s = LedgerCalculator.monthSummary(month: YearMonth(year: 2026, month: 12), transactions: txs,
+                                              categories: categories, now: now, calendar: .japan)
+        XCTAssertEqual(s.expense, 500)
+        let before = FixedClock(now: jst("2026-12-25 23:59"))
+        let after = FixedClock(now: jst("2026-12-26 00:00"))
+        XCTAssertEqual(BalanceCalculator.estimatedBalance(accountId: bank.id, anchor: anchor, transactions: txs, now: before.now), 100_000)
+        XCTAssertEqual(BalanceCalculator.estimatedBalance(accountId: bank.id, anchor: anchor, transactions: txs, now: after.now), 48_000)
+        XCTAssertEqual(BalanceCalculator.cardUnpaid(cardId: card.id, anchor: nil, transactions: txs, now: before.now), 500)
+        XCTAssertEqual(BalanceCalculator.cardUnpaid(cardId: card.id, anchor: nil, transactions: txs, now: after.now), 500 - 52_000)
+    }
+
+    func test_IT016_アプリに同梱したテンプレートと見本を読める() {
+        let env = makeEnv()
+        XCTAssertNil(env.catalogError)
+        XCTAssertEqual(env.catalog?.templates.count, 9)
+        XCTAssertEqual(env.catalog?.issuers.count, 3)
+        XCTAssertEqual(SampleMails.all().count, 11)
+    }
 }
