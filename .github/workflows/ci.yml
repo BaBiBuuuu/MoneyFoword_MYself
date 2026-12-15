@@ -39,3 +39,81 @@ jobs:
           path: |
             unit-tests.xml
             unit-tests.log
+
+  integration-tests:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: App
+        run: xcodegen generate
+      - name: Pick a simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          c = [x for k, v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")]
+          print(c[-1]["udid"])')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices available | grep "$UDID"
+      - name: Integration tests
+        working-directory: App
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project Kakeibo.xcodeproj -scheme Kakeibo \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -resultBundlePath ../integration-tests.xcresult \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee ../integration-tests.log | grep -E "error:|warning: .*Kakeibo/|Test Case|Executed|TEST (SUCCEEDED|FAILED)" || true
+          grep -q "TEST SUCCEEDED" ../integration-tests.log
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-test-results
+          path: |
+            integration-tests.log
+            integration-tests.xcresult
+
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: App
+        run: xcodegen generate
+      - name: Build (unsigned)
+        working-directory: App
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Kakeibo.xcodeproj -scheme Kakeibo -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee ../ipa-build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" ../ipa-build.log
+      - name: Package IPA
+        working-directory: App
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Kakeibo.app Payload/
+          zip -qry ../Kakeibo.ipa Payload
+          ls -l ../Kakeibo.ipa
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kakeibo-ipa
+          path: Kakeibo.ipa
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipa-build-log
+          path: ipa-build.log

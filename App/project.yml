@@ -1,0 +1,70 @@
+# DD-APP-02 XcodeGen のプロジェクト定義。.xcodeproj は CI で生成し、リポジトリには入れない（SAD AD-10）
+name: Kakeibo
+options:
+  bundleIdPrefix: io.github.babibuuuu
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  developmentLanguage: ja
+
+packages:
+  KakeiboCore:
+    path: ../KakeiboCore
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_LANGUAGE: ja
+
+targets:
+  Kakeibo:
+    type: application
+    platform: iOS
+    sources:
+      - path: Kakeibo
+    dependencies:
+      - package: KakeiboCore
+    info:
+      path: Kakeibo/Info.plist
+      properties:
+        CFBundleDisplayName: Kakeibo
+        CFBundleDevelopmentRegion: ja
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationQueriesSchemes: [shortcuts]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.babibuuuu.kakeibo
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
+        ENABLE_PREVIEWS: YES
+
+  KakeiboIntegrationTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: KakeiboIntegrationTests
+    dependencies:
+      - target: Kakeibo
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.babibuuuu.kakeibo.integrationtests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Kakeibo.app/Kakeibo"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+schemes:
+  Kakeibo:
+    build:
+      targets:
+        Kakeibo: all
+        KakeiboIntegrationTests: [test]
+    test:
+      config: Debug
+      gatherCoverageData: true
+      targets:
+        - KakeiboIntegrationTests

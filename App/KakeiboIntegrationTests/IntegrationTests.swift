@@ -1,0 +1,304 @@
+import XCTest
+import SwiftData
+import UserNotifications
+import KakeiboCore
+@testable import Kakeibo
+
+private func jst(_ s: String) -> Date {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = TimeZone(identifier: "Asia/Tokyo")
+    f.dateFormat = s.count > 10 ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd"
+    return f.date(from: s)!
+}
+
+private actor CapturingNotifier: Notifier {
+    var recorded: [RecordedNotice] = []
+    var unparsed: [UnparsedNotice] = []
+    var budgets: [BudgetNotice] = []
+    func notifyRecorded(_ notice: RecordedNotice) async { recorded.append(notice) }
+    func notifyUnparsed(_ notice: UnparsedNotice) async { unparsed.append(notice) }
+    func notifyBudget(_ notice: BudgetNotice) async { budgets.append(notice) }
+    func scheduleBackupReminder(at date: Date?) async {}
+}
+
+/// 結合試験（IT）: SwiftData の保存先・アプリの部品と KakeiboCore を組み合わせる
+final class IntegrationTests: XCTestCase {
+    var container: ModelContainer!
+    var store: SwiftDataLedgerStore!
+    let now = jst("2026-12-15 09:00")
+
+    override func setUpWithError() throws {
+        container = try StoreLocation.makeContainer(inMemory: true)
+        store = SwiftDataLedgerStore(modelContainer: container)
+    }
+
+    func sample(_ id: String) -> MailInput {
+        SampleMails.sample(id)!.mailInput
+    }
+
+    func makeEnv(notifier: Notifier = SilentNotifier()) -> AppEnvironment {
+        AppEnvironment(container: container, store: store, notifier: notifier, clock: FixedClock(now: now))
+    }
+
+    // MARK: IT-01 保存先（DD-DAT-01, 02）
+
+    func test_IT001_全種類のデータを保存して読み戻せる() async throws {
+        let account = Account(name: "テスト銀行", kind: .bank, issuerKey: "smbc-bank", mailAliases: ["A"], debitLabels: ["B"])
+        let tag = Tag(name: "旅行")
+        let t = Transaction(occurredAt: jst("2026-12-14 10:00"), amount: 1_280, type: .cardSpend, status: .provisional,
+                            accountId: account.id, merchant: "店", tagIds: [tag.id], memo: "メモ", templateId: "x")
+        let budget = Budget(month: YearMonth(year: 2026, month: 12), categoryId: nil, amount: 5_000)
+        let log = BudgetAlertLog(budgetId: budget.id, month: YearMonth(year: 2026, month: 12), threshold: 80)
+        let anchor = BalanceAnchor(accountId: account.id, at: now, amount: 100)
+        let raw = RawMail(sender: "a@b.c", subject: "s", body: "本文", receivedAt: now, contentHash: "h", result: .success,
+                          templateId: "x", transactionId: t.id)
+        var c = ChangeSet()
+        c.upsertAccounts = [account]
+        c.upsertCategories = DefaultCategories.all
+        c.upsertTags = [tag]
+        c.upsertTransactions = [t]
+        c.upsertBudgets = [budget]
+        c.insertAlertLogs = [log]
+        c.insertAnchors = [anchor]
+        c.upsertRawMails = [raw]
+        try await store.commit(c)
+
+        let accounts = try await store.accounts()
+        XCTAssertEqual(accounts, [account])
+        let categories = try await store.categories()
+        XCTAssertEqual(categories.count, DefaultCategories.all.count)
+        let tags = try await store.tags()
+        XCTAssertEqual(tags, [tag])
+        let tx = try await store.transaction(id: t.id)
+        XCTAssertEqual(tx, t)
+        let budgets = try await store.budgets()
+        XCTAssertEqual(budgets, [budget])
+        let logs = try await store.alertLogs(month: YearMonth(year: 2026, month: 12))
+        XCTAssertEqual(logs, [log])
+        let anchors = try await store.anchors(accountId: account.id)
+        XCTAssertEqual(anchors, [anchor])
+        let r = try await store.rawMail(id: raw.id)
+        XCTAssertEqual(r, raw)
+        let exists = try await store.rawMailExists(contentHash: "h")
+        XCTAssertTrue(exists)
+    }
+
+    func test_IT002_同じIDは上書きし削除もできる() async throws {
+        var t = Transaction(occurredAt: now, amount: 1, type: .cardSpend)
+        var c = ChangeSet()
+        c.upsertTransactions = [t]
+        try await store.commit(c)
+        t.amount = 2
+        c.upsertTransactions = [t]
+        try await store.commit(c)
+        var all = try await store.transactions(.all)
+        XCTAssertEqual(all.map(\.amount), [2])
+        var d = ChangeSet()
+        d.deleteTransactionIds = [t.id]
+        try await store.commit(d)
+        all = try await store.transactions(.all)
+        XCTAssertTrue(all.isEmpty)
+    }
+
+    func test_IT003_取引の絞り込み() async throws {
+        let a = UUID()
+        let txs = [
+            Transaction(occurredAt: jst("2026-11-30 23:59"), amount: 1, type: .cardSpend, accountId: a),
+            Transaction(occurredAt: jst("2026-12-01"), amount: 2, type: .cardSpend, status: .provisional, accountId: a, templateId: "t"),
+            Transaction(occurredAt: jst("2026-12-31 23:59"), amount: 3, type: .deposit, transferAccountId: a),
+            Transaction(occurredAt: jst("2027-01-01"), amount: 4, type: .cardSpend, accountId: a)
+        ]
+        var c = ChangeSet()
+        c.upsertTransactions = txs
+        try await store.commit(c)
+        let dec = YearMonth(year: 2026, month: 12).interval(in: .japan)
+        var r = try await store.transactions(TransactionQuery(occurredFrom: dec.start, occurredTo: dec.end))
+        XCTAssertEqual(r.map(\.amount), [2, 3])
+        r = try await store.transactions(TransactionQuery(accountIds: [a], statuses: [.provisional], templateIds: ["t"]))
+        XCTAssertEqual(r.map(\.amount), [2])
+        r = try await store.transactions(TransactionQuery(accountIds: [a], types: [.deposit]))
+        XCTAssertEqual(r.map(\.amount), [3])
+    }
+
+    func test_IT004_復元で置き換え_書き出しと一致する() async throws {
+        let env = makeEnv()
+        await env.prepare()
+        _ = await env.importService.importMail(sample("smbc-card-usage"))
+        _ = await env.importService.importMail(sample("smbc-deposit"))
+        let before = try await store.snapshot(exportedAt: now)
+        let data = try BackupCodec.encode(before)
+
+        let other = SwiftDataLedgerStore(modelContainer: try StoreLocation.makeContainer(inMemory: true))
+        var c = ChangeSet()
+        c.upsertTransactions = [Transaction(occurredAt: now, amount: 999, type: .cardSpend)]
+        try await other.commit(c)
+        try await other.replaceAll(try BackupCodec.decode(data).get())
+        let after = try await other.snapshot(exportedAt: now)
+        XCTAssertEqual(after, before)
+    }
+
+    func test_IT005_ファイルに保存したデータは開き直しても残る() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "it-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let schema = Schema(versionedSchema: KakeiboSchemaV1.self)
+        func open() throws -> SwiftDataLedgerStore {
+            let config = ModelConfiguration(schema: schema, url: dir.appending(path: "Kakeibo.store"))
+            return SwiftDataLedgerStore(modelContainer: try ModelContainer(for: schema, migrationPlan: KakeiboMigrationPlan.self,
+                                                                          configurations: config))
+        }
+        let t = Transaction(occurredAt: now, amount: 777, type: .cardSpend)
+        do {
+            let s = try open()
+            var c = ChangeSet()
+            c.upsertTransactions = [t]
+            try await s.commit(c)
+        }
+        let reopened = try open()
+        let back = try await reopened.transaction(id: t.id)
+        XCTAssertEqual(back, t)
+    }
+
+    func test_IT006_保存すると画面へ変更を知らせる() async throws {
+        let e = expectation(forNotification: .ledgerDidChange, object: nil)
+        var c = ChangeSet()
+        c.upsertTags = [Tag(name: "x")]
+        try await store.commit(c)
+        await fulfillment(of: [e], timeout: 2)
+    }
+
+    // MARK: IT-02 取込の流れ（SAD SQ-01〜04）
+
+    func test_IT007_初期カテゴリを入れてから取込し重複は無視する() async throws {
+        let notifier = CapturingNotifier()
+        let env = makeEnv(notifier: notifier)
+        XCTAssertNil(env.catalogError, env.catalogError ?? "")
+        await env.prepare()
+        let first = await env.importService.importMail(sample("smbc-card-usage"))
+        guard case .recorded(let id, _, false) = first else { return XCTFail("\(first)") }
+        let second = await env.importService.importMail(sample("smbc-card-usage"))
+        XCTAssertEqual(second, .duplicate)
+        let t = try await store.transaction(id: id)
+        XCTAssertEqual(t?.amount, 500)
+        XCTAssertEqual(t?.categoryId, DefaultCategories.id(forKey: "uncategorized"))
+        let notices = await notifier.recorded
+        XCTAssertEqual(notices.count, 1)
+    }
+
+    func test_IT008_速報と確報を照合し_引落と未済をつなぐ() async throws {
+        let env = makeEnv()
+        await env.prepare()
+        _ = await env.importService.importMail(sample("jre-card-sokuho"))
+        let k = await env.importService.importMail(sample("jre-card-kakuho"))
+        guard case .reconciled = k else { return XCTFail("\(k)") }
+        _ = await env.importService.importMail(sample("smbc-card-usage"))
+        let debit = await env.importService.importMail(sample("smbc-debit-notice"))
+        guard case .recorded(let debitId, _, _) = debit else { return XCTFail("\(debit)") }
+        let failed = await env.importService.importMail(sample("smbc-debit-failed"))
+        guard case .debitFailed(let id, _) = failed else { return XCTFail("\(failed)") }
+        XCTAssertEqual(id, debitId)
+        let all = try await store.transactions(.all)
+        XCTAssertEqual(all.filter { $0.type == .cardSpend }.count, 2)
+        XCTAssertEqual(all.first { $0.id == debitId }?.status, .failed)
+    }
+
+    func test_IT009_解析できないメールは未解析トレイに入る() async throws {
+        let notifier = CapturingNotifier()
+        let env = makeEnv(notifier: notifier)
+        let m = MailInput(body: "x", subject: "キャンペーン", sender: "statement@vpass.ne.jp", receivedAt: now)
+        let r = await env.importService.importMail(m)
+        XCTAssertEqual(r, .failed(reason: .noTemplateForSubject))
+        let inbox = try await store.rawMails(inboxOnly: true)
+        XCTAssertEqual(inbox.count, 1)
+        let unparsed = await notifier.unparsed
+        XCTAssertEqual(unparsed.first?.rawMailId, inbox.first?.id)
+    }
+
+    func test_IT010_アプリの設定をKakeiboCoreの設定に変換する() {
+        let d = UserDefaults.standard
+        let keys = [AppSettings.Key.showAmountInNotification, AppSettings.Key.rawMailRetentionDays, AppSettings.Key.backupReminderEnabled]
+        let saved = keys.map { d.object(forKey: $0) }
+        defer { for (k, v) in zip(keys, saved) { d.set(v, forKey: k) } }
+        AppSettings.registerDefaults()
+        d.set(false, forKey: AppSettings.Key.showAmountInNotification)
+        d.set(30, forKey: AppSettings.Key.rawMailRetentionDays)
+        d.set(false, forKey: AppSettings.Key.backupReminderEnabled)
+        let core = AppSettings.core
+        XCTAssertFalse(core.showAmountInNotification)
+        XCTAssertEqual(core.rawMailRetentionDays, 30)
+        XCTAssertFalse(core.backupReminderEnabled)
+        XCTAssertEqual(core.provisionalStaleDays, CoreSettings().provisionalStaleDays)
+    }
+
+    // MARK: IT-03 通知（DD-NTF-01, 02）
+
+    func test_IT011_通知の入力で金額を入れカテゴリ変更と各通知のタップで画面を開く() async throws {
+        let env = makeEnv()
+        await env.prepare()
+        guard case .recorded(let id, _, true) = await env.importService.importMail(sample("smbc-deposit")) else {
+            return XCTFail()
+        }
+        typealias R = NotificationResponder
+        let info = ["transactionId": id.uuidString]
+        var a = await R.handle(.init(categoryId: "kakeibo.recorded", actionId: "kakeibo.action.note", userInfo: info,
+                                     text: "250000 #給与"), updater: env.updater)
+        XCTAssertEqual(a, .appliedNote(id))
+        let t = try await store.transaction(id: id)
+        XCTAssertEqual(t?.amount, 250_000)
+        XCTAssertEqual(t?.amountNeedsInput, false)
+
+        a = await R.handle(.init(categoryId: "kakeibo.recorded", actionId: "kakeibo.action.note", userInfo: info, text: "  "),
+                           updater: env.updater)
+        XCTAssertEqual(a, NotificationResponder.Action.none)
+        a = await R.handle(.init(categoryId: "kakeibo.recorded", actionId: "kakeibo.action.category", userInfo: info, text: nil),
+                           updater: env.updater)
+        XCTAssertEqual(a, .open(.categoryPicker(id)))
+        a = await R.handle(.init(categoryId: "kakeibo.recorded", actionId: UNNotificationDefaultActionIdentifier, userInfo: info, text: nil),
+                           updater: env.updater)
+        XCTAssertEqual(a, .open(.transaction(id)))
+        a = await R.handle(.init(categoryId: "kakeibo.unparsed", actionId: UNNotificationDefaultActionIdentifier, userInfo: [:], text: nil),
+                           updater: env.updater)
+        XCTAssertEqual(a, .open(.inbox))
+        a = await R.handle(.init(categoryId: "kakeibo.budget", actionId: UNNotificationDefaultActionIdentifier, userInfo: [:], text: nil),
+                           updater: env.updater)
+        XCTAssertEqual(a, .open(.budget))
+        a = await R.handle(.init(categoryId: "kakeibo.backup", actionId: UNNotificationDefaultActionIdentifier, userInfo: [:], text: nil),
+                           updater: env.updater)
+        XCTAssertEqual(a, .open(.backup))
+    }
+
+    func test_IT012_記録の通知はカテゴリとIDを持つ() {
+        let id = UUID()
+        let c = UserNotificationNotifier.content(for: RecordedNotice(transactionId: id, title: "Olive", body: "500円", needsInput: false))
+        XCTAssertEqual(c.categoryIdentifier, "kakeibo.recorded")
+        XCTAssertEqual(c.userInfo["transactionId"] as? String, id.uuidString)
+        XCTAssertEqual(c.title, "Olive")
+    }
+
+    @MainActor
+    func test_IT013_通知から開く画面の振り分け() {
+        let router = AppRouter()
+        router.open(.budget)
+        XCTAssertEqual(router.tab, .budget)
+        XCTAssertNil(router.sheet)
+        router.open(.inbox)
+        XCTAssertEqual(router.sheet, .inbox)
+    }
+
+    // MARK: IT-04 保守（DD-MNT-01）
+
+    func test_IT014_保存期間を過ぎた本文を消す() async throws {
+        let env = makeEnv()
+        let old = RawMail(sender: "a", subject: "old", body: "本文", receivedAt: jst("2026-01-01"), contentHash: "1", result: .success)
+        var c = ChangeSet()
+        c.upsertRawMails = [old]
+        try await store.commit(c)
+        let n = try await env.maintenance.purgeRawBodies(retentionDays: 90)
+        XCTAssertEqual(n, 1)
+        let r = try await store.rawMail(id: old.id)
+        XCTAssertNil(r?.body)
+        let still = try await store.rawMailExists(contentHash: "1")
+        XCTAssertTrue(still)
+    }
+}

@@ -1,0 +1,285 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import KakeiboCore
+
+/// DD-UI-08 その他（UI-05）
+struct MoreView: View {
+    @Environment(LedgerData.self) private var data
+
+    var body: some View {
+        List {
+            EnvironmentWarning()
+            Section("取込") {
+                NavigationLink("取込の設定") { ImportSettingsView() }
+                NavigationLink("サンプルで試す") { SampleTrialView() }
+                NavigationLink { InboxView() } label: {
+                    LabeledContent("未解析トレイ", value: "\(data.inbox.count) 件")
+                }
+                NavigationLink { NeedsInputListView() } label: {
+                    LabeledContent("要入力の取引", value: "\(data.needsInput.count) 件")
+                }
+            }
+            Section("設定") {
+                NavigationLink("カテゴリ") { CategoryListView() }
+                NavigationLink("通知とデータ") { NotificationSettingsView() }
+                NavigationLink("バックアップ") { BackupView() }
+            }
+            Section {
+                LabeledContent("バージョン", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-")
+            }
+        }
+        .navigationTitle("その他")
+    }
+}
+
+/// 取込の設定（FR-IMP-15, 16, TPL）
+struct ImportSettingsView: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        let catalog = AppEnvironment.shared.catalog
+        List {
+            Section(header: Text("ショートカットの設定"), footer: Text("メールが届くたびに自動で取り込むには、オートメーションの「実行前に尋ねる」をオフにしてください。")) {
+                Text("""
+                1. ショートカット App の「オートメーション」で＋を押し、「メール」を選ぶ
+                2. 「差出人」に下の差出人アドレスを入れ、「すぐに実行」を選ぶ
+                3. アクション「利用通知を取り込む」を追加し、本文・件名・差出人・受信日時に「ショートカットの入力」の各項目を割り当てる
+                """)
+                .font(.footnote)
+                Button("ショートカット App を開く") {
+                    if let url = URL(string: "shortcuts://") { openURL(url) }
+                }
+            }
+            if let catalog {
+                ForEach(catalog.issuers) { issuer in
+                    Section(issuer.name) {
+                        ForEach(issuer.senders, id: \.self) { sender in
+                            HStack {
+                                Text(sender).font(.callout.monospaced())
+                                Spacer()
+                                Button {
+                                    UIPasteboard.general.string = sender
+                                } label: { Image(systemName: "doc.on.doc") }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("差出人をコピー")
+                            }
+                        }
+                        if let guide = issuer.guide {
+                            Text(guide).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        let templates = catalog.templates.map(\.template).filter { $0.issuer == issuer.key }
+                        ForEach(templates, id: \.id) { t in
+                            LabeledContent(t.id, value: t.action == .ignore ? "取り込まない" : "v\(t.version)")
+                                .font(.caption)
+                        }
+                    }
+                }
+            } else {
+                EnvironmentWarning()
+            }
+        }
+        .navigationTitle("取込の設定")
+    }
+}
+
+/// サンプルで試す（FR-IMP-17）。実データには保存しない
+struct SampleTrialView: View {
+    @State private var results: [String: SampleMails.TrialResult] = [:]
+
+    var body: some View {
+        List {
+            Section(footer: Text("見本のメール（架空の値）で解析を試します。家計簿には保存しません。")) {
+                ForEach(SampleMails.all()) { sample in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(sample.title)
+                        if let r = results[sample.id] {
+                            Text(r.outcome.message).font(.caption)
+                            if let t = r.transaction {
+                                Text("\(t.type.displayName) \(t.amountNeedsInput ? "金額なし" : t.amount.yen) \(t.merchant) \(Fmt.dateTime(t.occurredAt))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        Task {
+                            results[sample.id] = await SampleMails.trial(sample.mailInput, catalog: AppEnvironment.shared.catalog,
+                                                                         now: Date())
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("サンプルで試す")
+    }
+}
+
+/// カテゴリの一覧と中項目の追加（FR-CAT-01, 02）
+struct CategoryListView: View {
+    @Environment(LedgerData.self) private var data
+    @State private var adding: LedgerCategory?
+    @State private var newName = ""
+
+    var body: some View {
+        List {
+            ForEach(data.majors) { major in
+                Section {
+                    ForEach(data.minors(of: major)) { c in Text(c.name) }
+                    Button("中項目を追加") { adding = major }
+                } header: {
+                    Label(major.name, systemImage: major.icon)
+                }
+            }
+        }
+        .navigationTitle("カテゴリ")
+        .alert("「\(adding?.name ?? "")」に中項目を追加", isPresented: Binding(get: { adding != nil }, set: { if !$0 { adding = nil } })) {
+            TextField("名前", text: $newName)
+            Button("追加") { add() }
+            Button("キャンセル", role: .cancel) { newName = "" }
+        }
+    }
+
+    private func add() {
+        guard let major = adding else { return }
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        newName = ""
+        guard !name.isEmpty else { return }
+        let order = (data.minors(of: major).map(\.sortOrder).max() ?? major.sortOrder) + 1
+        var c = ChangeSet()
+        c.upsertCategories = [LedgerCategory(name: name, parentId: major.id, kind: major.kind, sortOrder: order, icon: major.icon)]
+        Task { try? await AppEnvironment.shared.store.commit(c) }
+    }
+}
+
+/// 通知とデータの設定（DD-SET-01）
+struct NotificationSettingsView: View {
+    @AppStorage(AppSettings.Key.showAmountInNotification) private var showAmount = true
+    @AppStorage(AppSettings.Key.backupReminderEnabled) private var reminder = true
+    @AppStorage(AppSettings.Key.rawMailRetentionDays) private var retention = 90
+
+    var body: some View {
+        Form {
+            Section(footer: Text("オフにすると、ロック画面の通知に金額を出しません。")) {
+                Toggle("通知に金額を表示", isOn: $showAmount)
+            }
+            Section(footer: Text("最後の書き出しから 30 日たつと通知します。")) {
+                Toggle("バックアップのリマインダー", isOn: $reminder)
+            }
+            Section(footer: Text("期間を過ぎた元メールは本文だけ消します。重複の判定には影響しません。")) {
+                Picker("元メールの本文を残す期間", selection: $retention) {
+                    Text("30 日").tag(30)
+                    Text("90 日").tag(90)
+                    Text("1 年").tag(365)
+                    Text("消さない").tag(0)
+                }
+            }
+            Section {
+                Button("通知の設定を開く") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+            }
+        }
+        .navigationTitle("通知とデータ")
+        .onChange(of: reminder) { _, _ in Task { await AppEnvironment.shared.runMaintenance() } }
+    }
+}
+
+/// DD-BAK-01, 02 バックアップと CSV（FR-BAK-01〜03）
+struct BackupView: View {
+    @Environment(LedgerData.self) private var data
+    @State private var exported: URL?
+    @State private var csv: URL?
+    @State private var importing = false
+    @State private var pending: BackupSnapshot?
+    @State private var message: String?
+
+    var body: some View {
+        Form {
+            Section(header: Text("書き出し"), footer: Text("JSON はすべてのデータ（元メールを含む）です。ファイル App や iCloud Drive に保存してください。")) {
+                Button("バックアップ（JSON）を作る") { Task { await makeJSON() } }
+                if let exported {
+                    ShareLink(item: exported) { Label(exported.lastPathComponent, systemImage: "square.and.arrow.up") }
+                }
+                Button("取引の CSV を作る") { makeCSV() }
+                if let csv {
+                    ShareLink(item: csv) { Label(csv.lastPathComponent, systemImage: "square.and.arrow.up") }
+                }
+                if let last = AppSettings.lastBackupExportAt {
+                    LabeledContent("最後に作った日時", value: Fmt.dateTime(last))
+                }
+            }
+            Section(header: Text("読み込み"), footer: Text("読み込むと、今のデータはすべて置き換わります。")) {
+                Button("バックアップから復元", role: .destructive) { importing = true }
+            }
+            if let message { Text(message) }
+        }
+        .navigationTitle("バックアップ")
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            switch result {
+            case .success(let url): load(url)
+            case .failure(let e): message = "読めませんでした: \(e.localizedDescription)"
+            }
+        }
+        .confirmationDialog(confirmTitle, isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                            titleVisibility: .visible) {
+            Button("置き換える", role: .destructive) { Task { await restore() } }
+        }
+    }
+
+    private var confirmTitle: String {
+        guard let p = pending else { return "" }
+        return "\(Fmt.dateTime(p.exportedAt)) のバックアップ（取引 \(p.transactions.count) 件）で、今のデータをすべて置き換えますか？"
+    }
+
+    private func makeJSON() async {
+        do {
+            let snapshot = try await AppEnvironment.shared.store.snapshot(exportedAt: Date().flooredToSecond)
+            let url = FileManager.default.temporaryDirectory.appending(path: "kakeibo-backup-\(Fmt.file(Date())).json")
+            try BackupCodec.encode(snapshot).write(to: url, options: [.atomic, .completeFileProtection])
+            exported = url
+            AppSettings.lastBackupExportAt = Date()
+            await AppEnvironment.shared.runMaintenance()
+        } catch {
+            message = "書き出せませんでした: \(error.localizedDescription)"
+        }
+    }
+
+    private func makeCSV() {
+        let d = CSVExporter.export(transactions: data.transactions, accounts: data.accounts, categories: data.categories,
+                                   tags: data.tags, now: Date(), calendar: data.calendar)
+        let url = FileManager.default.temporaryDirectory.appending(path: "kakeibo-\(Fmt.file(Date())).csv")
+        do {
+            try d.write(to: url, options: [.atomic, .completeFileProtection])
+            csv = url
+        } catch {
+            message = "書き出せませんでした: \(error.localizedDescription)"
+        }
+    }
+
+    private func load(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let d = try? Data(contentsOf: url) else {
+            message = "ファイルを読めませんでした"
+            return
+        }
+        switch BackupCodec.decode(d) {
+        case .success(let s): pending = s
+        case .failure(.unsupportedVersion(let v)): message = "新しい形式（版 \(v)）のため読めません。アプリを更新してください。"
+        case .failure(.corrupted): message = "バックアップの形式が正しくありません"
+        }
+    }
+
+    private func restore() async {
+        guard let s = pending else { return }
+        pending = nil
+        do {
+            try await AppEnvironment.shared.store.replaceAll(s)
+            message = "復元しました（取引 \(s.transactions.count) 件）"
+        } catch {
+            message = "復元できませんでした: \(error.localizedDescription)"
+        }
+    }
+}
