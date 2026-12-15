@@ -81,7 +81,7 @@ struct RawMailView: View {
 struct NeedsInputListView: View {
     @Environment(LedgerData.self) private var data
     @Environment(\.dismiss) private var dismiss
-    @State private var selected: Transaction?
+    @State private var selected: LedgerTransaction?
 
     var body: some View {
         List {

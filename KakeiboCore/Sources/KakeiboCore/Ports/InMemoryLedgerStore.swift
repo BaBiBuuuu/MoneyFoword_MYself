@@ -90,6 +90,7 @@ public actor InMemoryLedgerStore: LedgerStore {
         for id in changes.deleteTransactionIds { transactionsById[id] = nil }
         for r in changes.upsertRawMails { rawMailsById[r.id] = r }
         for t in changes.upsertTags { tagsById[t.id] = t }
+        for id in changes.deleteTagIds { tagsById[id] = nil }
         for b in changes.upsertBudgets { budgetsById[b.id] = b }
         for id in changes.deleteBudgetIds { budgetsById[id] = nil }
         for a in changes.insertAnchors { anchorsById[a.id] = a }

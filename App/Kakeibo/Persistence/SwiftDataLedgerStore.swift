@@ -105,6 +105,9 @@ actor SwiftDataLedgerStore: LedgerStore {
             for t in changes.upsertTags {
                 if let e = try tagEntity(t.id) { e.update(t) } else { modelContext.insert(TagEntity(t)) }
             }
+            for id in changes.deleteTagIds {
+                if let e = try tagEntity(id) { modelContext.delete(e) }
+            }
             for t in changes.upsertTransactions {
                 if let e = try transactionEntity(t.id) { e.update(t) } else { modelContext.insert(TransactionEntity(t)) }
             }

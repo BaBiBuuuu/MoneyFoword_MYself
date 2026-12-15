@@ -210,6 +210,8 @@ final class UpdaterTests: XCTestCase {
         let t = try await updater.createFromRawMail(rawMailId: raw.id, draft: TransactionDraft(
             date: now, amount: 500, type: .cardSpend, accountId: Fixtures.oliveCard.id, merchant: "店"))
         XCTAssertEqual(t.rawMailId, raw.id)
+        let commits = await store.commitCount
+        XCTAssertEqual(commits, 2)   // 取引と取込ログを 1 回で保存する
         let linked = try await store.rawMail(id: raw.id)
         XCTAssertEqual(linked?.transactionId, t.id)
         try await updater.discardRawMail(rawMailId: raw2.id)
@@ -235,6 +237,28 @@ final class UpdaterTests: XCTestCase {
         try await updater.saveAccount(acc)
         let saved = try await store.accounts().first { $0.id == acc.id }
         XCTAssertEqual(saved?.name, "メイン口座")
+    }
+
+    func test_UT107_タグの名前を変え_消すと取引からも外れる() async throws {
+        let a = try await updater.addTag(name: "旅行")
+        let b = try await updater.addTag(name: "出張")
+        var t = tx(.cardSpend, 100, at: "2026-12-14")
+        t.tagIds = [a.id, b.id]
+        try await put(t)
+        try await updater.renameTag(id: a.id, name: "家族旅行")
+        var tags = try await store.tags()
+        XCTAssertEqual(Set(tags.map(\.name)), ["家族旅行", "出張"])
+        do {
+            try await updater.renameTag(id: a.id, name: " 出張 ")
+            XCTFail("同じ名前は付けられない")
+        } catch {
+            XCTAssertEqual(error as? UpdateError, .invalid("同じ名前のタグがあります"))
+        }
+        try await updater.deleteTag(id: b.id)
+        tags = try await store.tags()
+        XCTAssertEqual(tags.map(\.id), [a.id])
+        let r = try await store.transaction(id: t.id)
+        XCTAssertEqual(r?.tagIds, [a.id])
     }
 
     // MARK: DD-NTC-01 / DD-FMT-01

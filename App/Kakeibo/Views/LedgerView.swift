@@ -60,7 +60,7 @@ struct LedgerView: View {
         .refreshable { await data.reload() }
     }
 
-    private func groupedByDay(_ txs: [Transaction]) -> [(day: Date, items: [Transaction])] {
+    private func groupedByDay(_ txs: [LedgerTransaction]) -> [(day: Date, items: [LedgerTransaction])] {
         let cal = data.calendar
         let groups = Dictionary(grouping: txs) { cal.startOfDay(for: $0.occurredAt) }
         return groups.keys.sorted(by: >).map { (day: $0, items: groups[$0] ?? []) }

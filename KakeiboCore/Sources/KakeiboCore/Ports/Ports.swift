@@ -61,6 +61,7 @@ public struct ChangeSet: Sendable, Equatable {
     public var deleteTransactionIds: [UUID] = []
     public var upsertRawMails: [RawMail] = []
     public var upsertTags: [Tag] = []
+    public var deleteTagIds: [UUID] = []
     public var upsertBudgets: [Budget] = []
     public var deleteBudgetIds: [UUID] = []
     public var insertAnchors: [BalanceAnchor] = []
@@ -71,7 +72,7 @@ public struct ChangeSet: Sendable, Equatable {
 
     public var isEmpty: Bool {
         upsertAccounts.isEmpty && upsertCategories.isEmpty && upsertTransactions.isEmpty
-            && deleteTransactionIds.isEmpty && upsertRawMails.isEmpty && upsertTags.isEmpty
+            && deleteTransactionIds.isEmpty && upsertRawMails.isEmpty && upsertTags.isEmpty && deleteTagIds.isEmpty
             && upsertBudgets.isEmpty && deleteBudgetIds.isEmpty && insertAnchors.isEmpty
             && deleteAnchorIds.isEmpty && insertAlertLogs.isEmpty
     }

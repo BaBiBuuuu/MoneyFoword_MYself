@@ -24,77 +24,77 @@ flowchart LR
 
 | 要求 | 概要 | リリース | UR | コンポーネント | IFC | DD | UT | IT | ST |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| FR-IMP-01 | 取込の App Intent | MVP | UR-01 | C-02, C-03 | IFC-01 | DD-INT-01, DD-IMP-01 | — | — | — |
-| FR-IMP-02 | 画面を開かず結果を返す | MVP | UR-01 | C-02, C-03 | IFC-01 | DD-INT-01, DD-IMP-03 | — | — | — |
-| FR-IMP-03 | 取込ログの保存 | MVP | UR-01 | C-03, C-12 | IFC-03 | DD-IMP-01, DD-DOM-07 | — | — | — |
-| FR-IMP-04 | ハッシュで重複判定 | MVP | UR-01 | C-03, C-14 | IFC-03 | DD-HSH-01, DD-HSH-02, DD-IMP-01 | — | — | — |
-| FR-IMP-05 | テンプレートの選択 | MVP | UR-01, UR-06 | C-04, C-05 | IFC-02 | DD-PAR-02, DD-PAR-03 | — | — | — |
-| FR-IMP-06 | 項目の抽出と取引生成 | MVP | UR-01 | C-04, C-06 | IFC-02 | DD-PAR-04, DD-PAR-05, DD-BLD-01 | — | — | — |
-| FR-IMP-07 | 失敗は未解析トレイへ | MVP | UR-01 | C-03 | IFC-02, IFC-03 | DD-PAR-04, DD-PAR-06 | — | — | — |
-| FR-IMP-08 | 初期 8 種のテンプレート | MVP | UR-01, UR-06 | C-05 | IFC-06 | DD-TPL-05 | — | — | — |
-| FR-IMP-09 | Olive の店名不明 | MVP | UR-01 | C-04, C-06 | IFC-02 | DD-BLD-01, DD-TPL-05 | — | — | — |
-| FR-IMP-10 | Olive の交通まとめ | MVP | UR-01 | C-04, C-06, C-10 | IFC-02 | DD-BLD-05, DD-TPL-05 | — | — | — |
-| FR-IMP-11 | 口座番号の表示・非表示 | MVP | UR-01 | C-04 | IFC-02 | DD-PAR-04, DD-TPL-05 | — | — | — |
-| FR-IMP-12 | 速報・確報の照合 | MVP | UR-01 | C-07 | IFC-10 | DD-REC-01, DD-IMP-01 | — | — | — |
-| FR-IMP-13 | 未確定の速報 | MVP | UR-01 | C-09, C-01 | IFC-09 | DD-BAL-01, DD-UI-05 | — | — | — |
-| FR-IMP-14 | 未解析トレイ | MVP | UR-01 | C-01, C-20 | IFC-03 | DD-UI-07, DD-UPD-01 | — | — | — |
-| FR-IMP-15 | 差出人の表示とコピー | MVP | UR-01 | C-01, C-05 | — | DD-TPL-02, DD-UI-08 | — | — | — |
-| FR-IMP-16 | ショートカットを開く | MVP | UR-01 | C-01 | — | DD-UI-08 | — | — | — |
-| FR-IMP-17 | サンプルで試す | MVP | UR-01 | C-01, C-03 | IFC-02 | DD-UI-08 | — | — | — |
-| FR-IMP-18 | 未解析の通知 | MVP | UR-01 | C-03, C-11 | IFC-04 | DD-IMP-01, DD-NTC-01 | — | — | — |
-| FR-IMP-19 | 金額要入力の取引 | MVP | UR-01, UR-04 | C-04, C-06, C-09 | IFC-02 | DD-BLD-01, DD-TPL-05 | — | — | — |
-| FR-IMP-20 | 取込しないテンプレート | MVP | UR-01 | C-04, C-05 | IFC-02 | DD-PAR-03, DD-TPL-05 | — | — | — |
-| FR-IMP-21 | 文字の正規化 | MVP | UR-01, UR-06 | C-04 | IFC-02 | DD-PAR-01 | — | — | — |
-| FR-IMP-22 | 口座の自動作成 | MVP | UR-01, UR-06 | C-06, C-03 | IFC-03 | DD-BLD-02 | — | — | — |
-| FR-NTF-01 | 記録の通知 | MVP | UR-02 | C-03, C-11 | IFC-04 | DD-NTC-01, DD-NTF-01 | — | — | — |
-| FR-NTF-02 | 通知でタグ・メモ | MVP | UR-02 | C-11, C-20 | IFC-08 | DD-NTF-01, DD-NTF-02, DD-UPD-01, DD-UPD-02 | — | — | — |
-| FR-NTF-03 | 通知でカテゴリ変更 | MVP | UR-02 | C-11, C-01 | IFC-08 | DD-NTF-02, DD-UI-09 | — | — | — |
-| FR-NTF-04 | 通知の金額表示の設定 | MVP | UR-02, UR-07 | C-11, C-15 | IFC-04 | DD-NTC-01, DD-SET-01 | — | — | — |
-| FR-NTF-05 | 通知で店名入力 | MVP | UR-02 | C-11, C-20 | IFC-08 | DD-UPD-02 | — | — | — |
-| FR-NTF-06 | 通知で金額入力 | MVP | UR-02 | C-11, C-20 | IFC-08 | DD-UPD-02, DD-NTC-01 | — | — | — |
-| FR-NTF-07 | 要入力の件数と一覧 | MVP | UR-01 | C-01, C-12 | IFC-03 | DD-UI-02 | — | — | — |
-| FR-TRX-01 | 手入力の追加・編集・削除 | MVP | UR-05 | C-01, C-20, C-12 | IFC-03 | DD-UPD-01, DD-UI-06 | — | — | — |
-| FR-TRX-02 | 編集項目 | MVP | UR-05 | C-01, C-20 | IFC-03 | DD-UPD-01, DD-UI-06 | — | — | — |
-| FR-TRX-03 | 計算対象外 | MVP | UR-05 | C-01, C-08 | IFC-09 | DD-CAL-01, DD-UI-06 | — | — | — |
-| FR-TRX-04 | 元メールの表示 | MVP | UR-01 | C-01, C-12 | IFC-03 | DD-UI-06 | — | — | — |
-| FR-TRX-05 | 振替への変更 | MVP | UR-04 | C-20 | IFC-03 | DD-UPD-01 | — | — | — |
-| FR-TRX-06 | 月の取引一覧 | MVP | UR-05 | C-01, C-12 | IFC-03 | DD-UI-03 | — | — | — |
-| FR-SUM-01 | 月の支出・内訳 | MVP | UR-01, UR-05 | C-08, C-01 | IFC-09 | DD-CAL-01, DD-UI-03 | — | — | — |
-| FR-SUM-02 | 前月比較 | MVP | UR-05 | C-08 | IFC-09 | DD-CAL-02 | — | — | — |
-| FR-SUM-03 | 円グラフ | MVP | UR-05 | C-01 | — | DD-UI-03 | — | — | — |
-| FR-SUM-04 | 集計対象（BR-10） | MVP | UR-05 | C-08 | IFC-09 | DD-CAL-01 | — | — | — |
+| FR-IMP-01 | 取込の App Intent | MVP | UR-01 | C-02, C-03 | IFC-01 | DD-INT-01, DD-IMP-01 | UT-062 | IT-007 | ST-03 |
+| FR-IMP-02 | 画面を開かず結果を返す | MVP | UR-01 | C-02, C-03 | IFC-01 | DD-INT-01, DD-IMP-03 | UT-062 | IT-007 | ST-03 |
+| FR-IMP-03 | 取込ログの保存 | MVP | UR-01 | C-03, C-12 | IFC-03 | DD-IMP-01, DD-DOM-07 | UT-062 | IT-007 | なし |
+| FR-IMP-04 | ハッシュで重複判定 | MVP | UR-01 | C-03, C-14 | IFC-03 | DD-HSH-01, DD-HSH-02, DD-IMP-01 | UT-027, UT-028, UT-063, UT-077 | IT-007 | ST-05 |
+| FR-IMP-05 | テンプレートの選択 | MVP | UR-01, UR-06 | C-04, C-05 | IFC-02 | DD-PAR-02, DD-PAR-03 | UT-008, UT-015, UT-018, UT-021, UT-074 | なし | なし |
+| FR-IMP-06 | 項目の抽出と取引生成 | MVP | UR-01 | C-04, C-06 | IFC-02 | DD-PAR-04, DD-PAR-05, DD-BLD-01 | UT-009〜011, UT-013, UT-019, UT-029 | なし | ST-03 |
+| FR-IMP-07 | 失敗は未解析トレイへ | MVP | UR-01 | C-03 | IFC-02, IFC-03 | DD-PAR-04, DD-PAR-06 | UT-012, UT-022, UT-024, UT-067, UT-068, UT-073 | IT-009 | ST-05 |
+| FR-IMP-08 | 初期 8 種のテンプレート | MVP | UR-01, UR-06 | C-05 | IFC-06 | DD-TPL-05 | UT-014, UT-018 | IT-016 | なし |
+| FR-IMP-09 | Olive の店名不明 | MVP | UR-01 | C-04, C-06 | IFC-02 | DD-BLD-01, DD-TPL-05 | UT-031 | なし | なし |
+| FR-IMP-10 | Olive の交通まとめ | MVP | UR-01 | C-04, C-06, C-10 | IFC-02 | DD-BLD-05, DD-TPL-05 | UT-036 | なし | なし |
+| FR-IMP-11 | 口座番号の表示・非表示 | MVP | UR-01 | C-04 | IFC-02 | DD-PAR-04, DD-TPL-05 | UT-106 | なし | なし |
+| FR-IMP-12 | 速報・確報の照合 | MVP | UR-01 | C-07 | IFC-10 | DD-REC-01, DD-IMP-01 | UT-037, UT-039, UT-070, UT-071 | IT-003, IT-008 | なし |
+| FR-IMP-13 | 未確定の速報 | MVP | UR-01 | C-09, C-01 | IFC-09 | DD-BAL-01, DD-UI-05 | UT-049 | なし | なし |
+| FR-IMP-14 | 未解析トレイ | MVP | UR-01 | C-01, C-20 | IFC-03 | DD-UI-07, DD-UPD-01 | UT-093 | なし | なし |
+| FR-IMP-15 | 差出人の表示とコピー | MVP | UR-01 | C-01, C-05 | — | DD-TPL-02, DD-UI-08 | なし | なし | ST-02 |
+| FR-IMP-16 | ショートカットを開く | MVP | UR-01 | C-01 | — | DD-UI-08 | なし | なし | ST-02 |
+| FR-IMP-17 | サンプルで試す | MVP | UR-01 | C-01, C-03 | IFC-02 | DD-UI-08 | UT-078 | IT-016 | ST-02 |
+| FR-IMP-18 | 未解析の通知 | MVP | UR-01 | C-03, C-11 | IFC-04 | DD-IMP-01, DD-NTC-01 | UT-067, UT-096 | IT-009 | ST-05 |
+| FR-IMP-19 | 金額要入力の取引 | MVP | UR-01, UR-04 | C-04, C-06, C-09 | IFC-02 | DD-BLD-01, DD-TPL-05 | UT-025, UT-032, UT-065 | なし | ST-08 |
+| FR-IMP-20 | 取込しないテンプレート | MVP | UR-01 | C-04, C-05 | IFC-02 | DD-PAR-03, DD-TPL-05 | UT-018, UT-023, UT-066 | なし | ST-05 |
+| FR-IMP-21 | 文字の正規化 | MVP | UR-01, UR-06 | C-04 | IFC-02 | DD-PAR-01 | UT-001〜005, UT-007, UT-019, UT-020 | なし | ST-04 |
+| FR-IMP-22 | 口座の自動作成 | MVP | UR-01, UR-06 | C-06, C-03 | IFC-03 | DD-BLD-02 | UT-029, UT-030 | なし | ST-03 |
+| FR-NTF-01 | 記録の通知 | MVP | UR-02 | C-03, C-11 | IFC-04 | DD-NTC-01, DD-NTF-01 | UT-062, UT-096 | IT-012 | なし |
+| FR-NTF-02 | 通知でタグ・メモ | MVP | UR-02 | C-11, C-20 | IFC-08 | DD-NTF-01, DD-NTF-02, DD-UPD-01, DD-UPD-02 | UT-079, UT-081, UT-082 | IT-011 | ST-06 |
+| FR-NTF-03 | 通知でカテゴリ変更 | MVP | UR-02 | C-11, C-01 | IFC-08 | DD-NTF-02, DD-UI-09 | UT-085 | IT-011 | ST-07 |
+| FR-NTF-04 | 通知の金額表示の設定 | MVP | UR-02, UR-07 | C-11, C-15 | IFC-04 | DD-NTC-01, DD-SET-01 | UT-064 | IT-010 | ST-09 |
+| FR-NTF-05 | 通知で店名入力 | MVP | UR-02 | C-11, C-20 | IFC-08 | DD-UPD-02 | UT-079, UT-080, UT-083 | なし | なし |
+| FR-NTF-06 | 通知で金額入力 | MVP | UR-02 | C-11, C-20 | IFC-08 | DD-UPD-02, DD-NTC-01 | UT-065, UT-079, UT-082 | IT-011 | ST-08 |
+| FR-NTF-07 | 要入力の件数と一覧 | MVP | UR-01 | C-01, C-12 | IFC-03 | DD-UI-02 | なし | なし | ST-08 |
+| FR-TRX-01 | 手入力の追加・編集・削除 | MVP | UR-05 | C-01, C-20, C-12 | IFC-03 | DD-UPD-01, DD-UI-06 | UT-087 | IT-002 | ST-15 |
+| FR-TRX-02 | 編集項目 | MVP | UR-05 | C-01, C-20 | IFC-03 | DD-UPD-01, DD-UI-06 | UT-087 | なし | ST-15 |
+| FR-TRX-03 | 計算対象外 | MVP | UR-05 | C-01, C-08 | IFC-09 | DD-CAL-01, DD-UI-06 | UT-055 | なし | なし |
+| FR-TRX-04 | 元メールの表示 | MVP | UR-01 | C-01, C-12 | IFC-03 | DD-UI-06 | なし | なし | ST-04 |
+| FR-TRX-05 | 振替への変更 | MVP | UR-04 | C-20 | IFC-03 | DD-UPD-01 | UT-088, UT-090 | なし | なし |
+| FR-TRX-06 | 月の取引一覧 | MVP | UR-05 | C-01, C-12 | IFC-03 | DD-UI-03 | なし | なし | ST-13 |
+| FR-SUM-01 | 月の支出・内訳 | MVP | UR-01, UR-05 | C-08, C-01 | IFC-09 | DD-CAL-01, DD-UI-03 | UT-055 | IT-003, IT-015 | ST-13 |
+| FR-SUM-02 | 前月比較 | MVP | UR-05 | C-08 | IFC-09 | DD-CAL-02 | UT-057 | なし | ST-13 |
+| FR-SUM-03 | 円グラフ | MVP | UR-05 | C-01 | — | DD-UI-03 | UT-055 | なし | ST-13 |
+| FR-SUM-04 | 集計対象（BR-10） | MVP | UR-05 | C-08 | IFC-09 | DD-CAL-01 | UT-055 | なし | なし |
 | FR-SUM-05 | 月次の収支グラフ | v1 | UR-05 | C-08, C-01 | IFC-09 | 対象外 | 対象外 | 対象外 | 対象外 |
-| FR-BUD-01 | 全体・カテゴリ予算 | MVP | UR-05 | C-08, C-01 | IFC-09 | DD-CAL-03, DD-UI-04 | — | — | — |
-| FR-BUD-02 | 毎月・特定月 | MVP | UR-05 | C-08 | IFC-09 | DD-CAL-03 | — | — | — |
-| FR-BUD-03 | 消化率 | MVP | UR-05 | C-08, C-01 | IFC-09 | DD-CAL-03 | — | — | — |
-| FR-BUD-04 | 1 日あたりの使える額 | MVP | UR-05 | C-08 | IFC-09 | DD-CAL-04 | — | — | — |
-| FR-BUD-05 | 80%・100% の通知 | MVP | UR-02, UR-05 | C-08, C-03, C-11 | IFC-04 | DD-CAL-05, DD-IMP-01 | — | — | — |
-| FR-BAL-01 | 口座・カードの登録 | MVP | UR-04 | C-01, C-20, C-12 | IFC-03 | DD-DOM-01, DD-UI-05 | — | — | — |
-| FR-BAL-02 | 推定残高 | MVP | UR-04 | C-09, C-01 | IFC-09 | DD-BAL-02 | — | — | — |
-| FR-BAL-03 | 残高補正 | MVP | UR-04 | C-20, C-01 | IFC-03 | DD-UPD-01 | — | — | — |
-| FR-BAL-04 | カード未払い額 | MVP | UR-04 | C-09 | IFC-09 | DD-BAL-03 | — | — | — |
-| FR-BAL-05 | 引落の振り分け | MVP | UR-04 | C-06 | IFC-02 | DD-BLD-03 | — | — | — |
-| FR-BAL-06 | 内容名の学習 | MVP | UR-04 | C-07, C-20 | IFC-10 | DD-REC-03, DD-UPD-01 | — | — | — |
-| FR-BAL-07 | 予定 → 確定 | MVP | UR-04 | C-09 | IFC-05, IFC-09 | DD-BAL-01 | — | — | — |
-| FR-BAL-08 | 未済の処理 | MVP | UR-04 | C-07, C-03 | IFC-10 | DD-REC-02 | — | — | — |
-| FR-BAL-09 | 次の引落予定 | MVP | UR-04 | C-09, C-01 | IFC-09 | DD-BAL-04 | — | — | — |
-| FR-BAL-10 | 残高の合計 | MVP | UR-04 | C-09, C-01 | IFC-09 | DD-BAL-02, DD-UI-02 | — | — | — |
+| FR-BUD-01 | 全体・カテゴリ予算 | MVP | UR-05 | C-08, C-01 | IFC-09 | DD-CAL-03, DD-UI-04 | UT-094 | なし | ST-14 |
+| FR-BUD-02 | 毎月・特定月 | MVP | UR-05 | C-08 | IFC-09 | DD-CAL-03 | UT-058 | なし | ST-14 |
+| FR-BUD-03 | 消化率 | MVP | UR-05 | C-08, C-01 | IFC-09 | DD-CAL-03 | UT-059 | なし | ST-14 |
+| FR-BUD-04 | 1 日あたりの使える額 | MVP | UR-05 | C-08 | IFC-09 | DD-CAL-04 | UT-060 | なし | ST-14 |
+| FR-BUD-05 | 80%・100% の通知 | MVP | UR-02, UR-05 | C-08, C-03, C-11 | IFC-04 | DD-CAL-05, DD-IMP-01 | UT-061, UT-075, UT-076, UT-096 | なし | ST-14 |
+| FR-BAL-01 | 口座・カードの登録 | MVP | UR-04 | C-01, C-20, C-12 | IFC-03 | DD-DOM-01, DD-UI-05 | UT-094 | なし | なし |
+| FR-BAL-02 | 推定残高 | MVP | UR-04 | C-09, C-01 | IFC-09 | DD-BAL-02 | UT-050 | IT-015 | ST-10 |
+| FR-BAL-03 | 残高補正 | MVP | UR-04 | C-20, C-01 | IFC-03 | DD-UPD-01 | UT-092 | なし | ST-10 |
+| FR-BAL-04 | カード未払い額 | MVP | UR-04 | C-09 | IFC-09 | DD-BAL-03 | UT-053 | なし | ST-11, ST-20 |
+| FR-BAL-05 | 引落の振り分け | MVP | UR-04 | C-06 | IFC-02 | DD-BLD-03 | UT-033, UT-034 | なし | ST-11 |
+| FR-BAL-06 | 内容名の学習 | MVP | UR-04 | C-07, C-20 | IFC-10 | DD-REC-03, DD-UPD-01 | UT-091 | なし | ST-12 |
+| FR-BAL-07 | 予定 → 確定 | MVP | UR-04 | C-09 | IFC-05, IFC-09 | DD-BAL-01 | UT-048, UT-050 | なし | ST-11 |
+| FR-BAL-08 | 未済の処理 | MVP | UR-04 | C-07, C-03 | IFC-10 | DD-REC-02 | UT-053 | IT-015 | なし |
+| FR-BAL-09 | 次の引落予定 | MVP | UR-04 | C-09, C-01 | IFC-09 | DD-BAL-04 | UT-054 | なし | なし |
+| FR-BAL-10 | 残高の合計 | MVP | UR-04 | C-09, C-01 | IFC-09 | DD-BAL-02, DD-UI-02 | なし | なし | ST-10 |
 | FR-BAL-11 | 純資産の推移 | v1 | UR-04 | C-09, C-01 | IFC-09 | 対象外 | 対象外 | 対象外 | 対象外 |
 | FR-REC-01 | 請求額の照合 | v1 | UR-04 | C-09, C-03, C-11 | IFC-04 | 対象外 | 対象外 | 対象外 | 対象外 |
 | FR-REC-02 | 差額から取引一覧へ | v1 | UR-04 | C-01 | — | 対象外 | 対象外 | 対象外 | 対象外 |
 | FR-REC-03 | 累計金額の照合 | v1 | UR-04 | C-09, C-03, C-11 | IFC-04 | 対象外 | 対象外 | 対象外 | 対象外 |
-| FR-BAK-01 | JSON 書き出し | MVP | UR-07 | C-13, C-01 | IFC-07 | DD-BAK-01 | — | — | — |
-| FR-BAK-02 | JSON 読み込み | MVP | UR-07 | C-13, C-01, C-12 | IFC-07 | DD-BAK-01, DD-DAT-02 | — | — | — |
-| FR-BAK-03 | CSV 書き出し | MVP | UR-05 | C-13 | IFC-07 | DD-BAK-02 | — | — | — |
-| FR-BAK-04 | 書き出しのリマインダー | MVP | UR-07 | C-16, C-11, C-15 | IFC-04 | DD-MNT-01 | — | — | — |
-| FR-CAT-01 | 初期カテゴリ | MVP | UR-05 | C-12 | IFC-03 | DD-DOM-03, DD-DAT-03 | — | — | — |
-| FR-CAT-02 | 未分類 | MVP | UR-05 | C-06, C-10 | IFC-02 | DD-BLD-05 | — | — | — |
-| FR-CAT-03 | タグ | MVP | UR-02 | C-01, C-20 | IFC-03 | DD-DOM-04, DD-UPD-01 | — | — | — |
+| FR-BAK-01 | JSON 書き出し | MVP | UR-07 | C-13, C-01 | IFC-07 | DD-BAK-01 | UT-097 | IT-004 | ST-16 |
+| FR-BAK-02 | JSON 読み込み | MVP | UR-07 | C-13, C-01, C-12 | IFC-07 | DD-BAK-01, DD-DAT-02 | UT-097〜099 | IT-004 | ST-16 |
+| FR-BAK-03 | CSV 書き出し | MVP | UR-05 | C-13 | IFC-07 | DD-BAK-02 | UT-100 | なし | ST-16 |
+| FR-BAK-04 | 書き出しのリマインダー | MVP | UR-07 | C-16, C-11, C-15 | IFC-04 | DD-MNT-01 | UT-103 | なし | なし |
+| FR-CAT-01 | 初期カテゴリ | MVP | UR-05 | C-12 | IFC-03 | DD-DOM-03, DD-DAT-03 | UT-101, UT-104 | IT-007 | なし |
+| FR-CAT-02 | 未分類 | MVP | UR-05 | C-06, C-10 | IFC-02 | DD-BLD-05 | UT-029 | なし | なし |
+| FR-CAT-03 | タグ | MVP | UR-02 | C-01, C-20 | IFC-03 | DD-DOM-04, DD-UPD-01 | UT-082, UT-094, UT-107 | なし | なし |
 | FR-CAT-04 | カテゴリの編集 | v1 | UR-05 | C-01, C-20 | IFC-03 | 対象外 | 対象外 | 対象外 | 対象外 |
 | FR-CAT-05 | 店名ルールの自動分類 | v1 | UR-01, UR-05 | C-10 | IFC-02 | 対象外 | 対象外 | 対象外 | 対象外 |
 | FR-CAT-06 | ルールの学習 | v1 | UR-05 | C-10, C-20 | IFC-03 | 対象外 | 対象外 | 対象外 | 対象外 |
-| FR-TPL-01 | 解析規則をデータに | MVP | UR-06 | C-04, C-05 | IFC-06 | DD-TPL-01, DD-TPL-03 | — | — | — |
-| FR-TPL-02 | 同梱テンプレート | MVP | UR-06 | C-05 | IFC-06 | DD-TPL-04, DD-TPL-05 | — | — | — |
+| FR-TPL-01 | 解析規則をデータに | MVP | UR-06 | C-04, C-05 | IFC-06 | DD-TPL-01, DD-TPL-03 | UT-016, UT-017 | なし | なし |
+| FR-TPL-02 | 同梱テンプレート | MVP | UR-06 | C-05 | IFC-06 | DD-TPL-04, DD-TPL-05 | UT-014 | IT-016 | ST-22 |
 | FR-TPL-03 | テンプレート配信 | EXT | UR-06, UR-07 | C-18 | IFC-06 | 対象外 | 対象外 | 対象外 | 対象外 |
 | FR-TPL-04 | テンプレートの自作 | EXT | UR-06 | C-01, C-05 | — | 対象外 | 対象外 | 対象外 | 対象外 |
 | FR-TPL-05 | 自作テンプレートの共有 | EXT | UR-06 | C-01 | — | 対象外 | 対象外 | 対象外 | 対象外 |
@@ -109,52 +109,52 @@ flowchart LR
 
 | 要求 | 概要 | UR | コンポーネント | IFC | DD | UT | IT | ST |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| BR-01 | 取引種別ごとの計上 | UR-04 | C-06, C-08, C-09 | IFC-09 | DD-DOM-02 | — | — | — |
-| BR-02 | 取引の状態 | UR-04 | C-09 | IFC-09 | DD-BAL-01 | — | — | — |
-| BR-03 | 引落の振り分け | UR-04 | C-06 | IFC-02 | DD-BLD-03 | — | — | — |
-| BR-04 | 予定 → 確定 | UR-04 | C-09 | IFC-05 | DD-BAL-01 | — | — | — |
-| BR-05 | 速報・確報の照合 | UR-01 | C-07 | IFC-10 | DD-REC-01 | — | — | — |
-| BR-06 | 内容名の学習 | UR-04 | C-07 | IFC-10 | DD-REC-03 | — | — | — |
-| BR-07 | 推定残高の式 | UR-04 | C-09 | IFC-09 | DD-BAL-02 | — | — | — |
-| BR-08 | 残高補正 | UR-04 | C-20 | IFC-03 | DD-UPD-01 | — | — | — |
-| BR-09 | 未済の照合 | UR-04 | C-07 | IFC-10 | DD-REC-02 | — | — | — |
-| BR-10 | 集計対象 | UR-05 | C-08 | IFC-09 | DD-CAL-01 | — | — | — |
-| BR-11 | 未払い額の式 | UR-04 | C-09 | IFC-09 | DD-BAL-03 | — | — | — |
+| BR-01 | 取引種別ごとの計上 | UR-04 | C-06, C-08, C-09 | IFC-09 | DD-DOM-02 | UT-050, UT-055 | なし | なし |
+| BR-02 | 取引の状態 | UR-04 | C-09 | IFC-09 | DD-BAL-01 | UT-048, UT-049 | なし | なし |
+| BR-03 | 引落の振り分け | UR-04 | C-06 | IFC-02 | DD-BLD-03 | UT-006, UT-033〜035 | IT-008 | ST-11 |
+| BR-04 | 予定 → 確定 | UR-04 | C-09 | IFC-05 | DD-BAL-01 | UT-033, UT-048 | IT-015 | ST-11 |
+| BR-05 | 速報・確報の照合 | UR-01 | C-07 | IFC-10 | DD-REC-01 | UT-039〜043 | なし | なし |
+| BR-06 | 内容名の学習 | UR-04 | C-07 | IFC-10 | DD-REC-03 | UT-046, UT-091 | なし | ST-12 |
+| BR-07 | 推定残高の式 | UR-04 | C-09 | IFC-09 | DD-BAL-02 | UT-050, UT-051 | なし | なし |
+| BR-08 | 残高補正 | UR-04 | C-20 | IFC-03 | DD-UPD-01 | UT-051 | なし | なし |
+| BR-09 | 未済の照合 | UR-04 | C-07 | IFC-10 | DD-REC-02 | UT-026, UT-038, UT-044, UT-045, UT-048, UT-052, UT-072, UT-073 | IT-008 | なし |
+| BR-10 | 集計対象 | UR-05 | C-08 | IFC-09 | DD-CAL-01 | UT-055, UT-056 | なし | ST-13 |
+| BR-11 | 未払い額の式 | UR-04 | C-09 | IFC-09 | DD-BAL-03 | UT-053 | なし | なし |
 | BR-12 | 請求額照合の対象期間 | UR-04 | C-09 | — | 対象外 | 対象外 | 対象外 | 対象外 |
-| BR-13 | 反映日時 | UR-04 | C-06 | IFC-02 | DD-BLD-04 | — | — | — |
-| BR-14 | 金額は整数円 | UR-04 | C-04, C-12 | IFC-02 | DD-PAR-05 | — | — | — |
-| BR-15 | 金額要入力は 0 円扱い | UR-04 | C-06, C-08, C-09, C-20 | IFC-09 | DD-BLD-01, DD-BAL-02 | — | — | — |
-| IF-01 | App Intent | UR-01 | C-02 | IFC-01 | DD-INT-01, DD-IMP-03 | — | — | — |
-| IF-02 | テンプレート JSON | UR-06 | C-05 | IFC-06 | DD-TPL-01 | — | — | — |
-| IF-03 | 通知のテキスト入力 | UR-02 | C-20 | IFC-08 | DD-UPD-02 | — | — | — |
-| IF-04 | バックアップ JSON | UR-07 | C-13 | IFC-07 | DD-BAK-01 | — | — | — |
-| IF-05 | 取引 CSV | UR-05 | C-13 | IFC-07 | DD-BAK-02 | — | — | — |
-| IF-06 | ショートカット起動 | UR-01 | C-01 | — | DD-UI-08 | — | — | — |
+| BR-13 | 反映日時 | UR-04 | C-06 | IFC-02 | DD-BLD-04 | UT-029, UT-043, UT-086 | なし | ST-15 |
+| BR-14 | 金額は整数円 | UR-04 | C-04, C-12 | IFC-02 | DD-PAR-05 | UT-009 | なし | なし |
+| BR-15 | 金額要入力は 0 円扱い | UR-04 | C-06, C-08, C-09, C-20 | IFC-09 | DD-BLD-01, DD-BAL-02 | UT-032 | なし | なし |
+| IF-01 | App Intent | UR-01 | C-02 | IFC-01 | DD-INT-01, DD-IMP-03 | なし | なし | ST-03 |
+| IF-02 | テンプレート JSON | UR-06 | C-05 | IFC-06 | DD-TPL-01 | UT-014, UT-016, UT-017 | なし | なし |
+| IF-03 | 通知のテキスト入力 | UR-02 | C-20 | IFC-08 | DD-UPD-02 | UT-079〜081 | なし | なし |
+| IF-04 | バックアップ JSON | UR-07 | C-13 | IFC-07 | DD-BAK-01 | UT-097 | なし | なし |
+| IF-05 | 取引 CSV | UR-05 | C-13 | IFC-07 | DD-BAK-02 | UT-100 | なし | なし |
+| IF-06 | ショートカット起動 | UR-01 | C-01 | — | DD-UI-08 | なし | なし | ST-02 |
 | IF-07 | テンプレート配信 | UR-06 | C-18 | IFC-06 | 対象外 | 対象外 | 対象外 | 対象外 |
-| DR-01 | 端末内に保存 | UR-07 | C-12 | IFC-03 | DD-DAT-01 | — | — | — |
-| DR-02 | 金額は整数 | UR-04 | C-12 | IFC-03 | DD-DOM-02 | — | — | — |
-| DR-03 | 取引削除で元メールは残す | UR-01 | C-20, C-12 | IFC-03 | DD-UPD-01 | — | — | — |
-| DR-04 | 元メール本文の保持日数 | UR-07 | C-16, C-15 | IFC-03 | DD-MNT-01 | — | — | — |
-| DR-05 | 5 万件の保存 | UR-05 | C-12 | IFC-03 | DD-DAT-02 | — | — | — |
-| DR-06 | スキーマの移行 | UR-01 | C-12 | — | DD-DAT-01 | — | — | — |
+| DR-01 | 端末内に保存 | UR-07 | C-12 | IFC-03 | DD-DAT-01 | なし | IT-001 | なし |
+| DR-02 | 金額は整数 | UR-04 | C-12 | IFC-03 | DD-DOM-02 | UT-047 | なし | なし |
+| DR-03 | 取引削除で元メールは残す | UR-01 | C-20, C-12 | IFC-03 | DD-UPD-01 | UT-089 | IT-002 | なし |
+| DR-04 | 元メール本文の保持日数 | UR-07 | C-16, C-15 | IFC-03 | DD-MNT-01 | UT-102 | IT-010, IT-014 | なし |
+| DR-05 | 5 万件の保存 | UR-05 | C-12 | IFC-03 | DD-DAT-02 | UT-104 | IT-001, IT-017 | なし |
+| DR-06 | スキーマの移行 | UR-01 | C-12 | — | DD-DAT-01 | なし | IT-005 | なし |
 
 ## 3. 非機能要求
 
 | 要求 | 概要 | UR | 実現（AD・C） | DD | UT | IT | ST |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| NFR-01 | 通信の制限 | UR-07 | AD-12, C-18 | DD-APP-02 | — | — | — |
-| NFR-02 | ロック中の書き込み | UR-01, UR-07 | AD-05, C-12 | DD-APP-02, DD-DAT-02 | — | — | — |
-| NFR-03 | 取込 1 秒以内 | UR-01 | AD-07, C-03, C-04 | DD-IMP-01, DD-TPL-03 | — | — | — |
-| NFR-04 | 5 万件の一覧・集計 | UR-05 | AD-07, C-08, C-09, C-12 | DD-DAT-02 | — | — | — |
-| NFR-05 | データを壊さない | UR-01 | AD-08, C-03, C-12 | DD-PRT-01, DD-DAT-02 | — | — | — |
-| NFR-06 | アクセシビリティ | UR-05 | C-01 | DD-UI-01〜09 | — | — | — |
-| NFR-07 | 表記 | UR-06 | C-01, C-05 | DD-TPL-02, DD-UI-08 | — | — | — |
-| NFR-08 | データの収集なし | UR-07 | AD-12 | DD-APP-02 | — | — | — |
-| NFR-09 | iOS 17 以上 | — | AD-10 | DD-APP-02 | — | — | — |
-| NFR-10 | 課金なし | UR-03 | — | DD-APP-02 | — | — | — |
-| NFR-11 | テンプレートで対応 | UR-06 | C-04, C-05 | DD-TPL-01 | — | — | — |
-| NFR-12 | iPhone のバックアップ | UR-07 | C-12 | DD-APP-02 | — | — | — |
-| NFR-13 | 試験容易性 | — | AD-02, AD-03 | DD-PRT-01〜04 | — | — | — |
+| NFR-01 | 通信の制限 | UR-07 | AD-12, C-18 | DD-APP-02 | なし | なし | ST-19 |
+| NFR-02 | ロック中の書き込み | UR-01, UR-07 | AD-05, C-12 | DD-APP-02, DD-DAT-02 | なし | なし | ST-17 |
+| NFR-03 | 取込 1 秒以内 | UR-01 | AD-07, C-03, C-04 | DD-IMP-01, DD-TPL-03 | なし | IT-017 | なし |
+| NFR-04 | 5 万件の一覧・集計 | UR-05 | AD-07, C-08, C-09, C-12 | DD-DAT-02 | なし | IT-017 | なし |
+| NFR-05 | データを壊さない | UR-01 | AD-08, C-03, C-12 | DD-PRT-01, DD-DAT-02 | UT-069, UT-077 | なし | なし |
+| NFR-06 | アクセシビリティ | UR-05 | C-01 | DD-UI-01〜09 | なし | なし | ST-21 |
+| NFR-07 | 表記 | UR-06 | C-01, C-05 | DD-TPL-02, DD-UI-08 | なし | なし | ST-22 |
+| NFR-08 | データの収集なし | UR-07 | AD-12 | DD-APP-02 | なし | なし | ST-22 |
+| NFR-09 | iOS 17 以上 | — | AD-10 | DD-APP-02 | なし | なし | ST-01 |
+| NFR-10 | 課金なし | UR-03 | — | DD-APP-02 | なし | なし | ST-22 |
+| NFR-11 | テンプレートで対応 | UR-06 | C-04, C-05 | DD-TPL-01 | なし | なし | ST-22 |
+| NFR-12 | iPhone のバックアップ | UR-07 | C-12 | DD-APP-02 | なし | IT-005 | なし |
+| NFR-13 | 試験容易性 | — | AD-02, AD-03 | DD-PRT-01〜04 | なし | なし | ST-22 |
 
 ## 4. 網羅の確認（SDD 時点）
 

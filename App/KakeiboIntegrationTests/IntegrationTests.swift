@@ -4,6 +4,8 @@ import UserNotifications
 import KakeiboCore
 @testable import Kakeibo
 
+private typealias Transaction = KakeiboCore.Transaction
+
 private func jst(_ s: String) -> Date {
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX")
@@ -335,5 +337,50 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(env.catalog?.templates.count, 9)
         XCTAssertEqual(env.catalog?.issuers.count, 3)
         XCTAssertEqual(SampleMails.all().count, 11)
+    }
+
+    // MARK: IT-06 性能（NFR-03, NFR-04。目標は TBD-11）
+
+    func test_IT017_取引5万件で取込1秒以内_月の集計0点5秒以内_一覧の読込1秒以内() async throws {
+        let ctx = ModelContext(container)
+        ctx.autosaveEnabled = false
+        let bank = UUID(), card = UUID()
+        let food = DefaultCategories.id(forKey: "food.dining")
+        let start = jst("2022-01-01")
+        for i in 0..<50_000 {
+            let day = Double(i % 1_800) * 86_400 + Double(i % 600) * 60
+            let t = Transaction(occurredAt: start.addingTimeInterval(day), amount: 100 + i % 5_000,
+                                type: i % 10 == 0 ? .deposit : .cardSpend, accountId: i % 10 == 0 ? bank : card,
+                                merchant: "店\(i % 300)", categoryId: food)
+            ctx.insert(TransactionEntity(t))
+            if i % 10_000 == 9_999 { try ctx.save() }
+        }
+        try ctx.save()
+        let env = makeEnv()
+        await env.prepare()
+        let count = try await store.transactions(.all).count
+        XCTAssertEqual(count, 50_000)
+
+        let clock = ContinuousClock()
+        // NFR-03: 1 件の取込
+        let importTime = await clock.measure {
+            _ = await env.importService.importMail(sample("smbc-card-usage"))
+        }
+        // NFR-04: 月の集計（保存先から月の分を読んで計算）
+        let month = YearMonth(year: 2026, month: 12)
+        let categories = try await store.categories()
+        let summaryTime = try await clock.measure {
+            let r = month.interval(in: .japan)
+            let txs = try await store.transactions(TransactionQuery(occurredFrom: r.start, occurredTo: r.end))
+            _ = LedgerCalculator.monthSummary(month: month, transactions: txs, categories: categories, now: now, calendar: .japan)
+        }
+        // NFR-04: 一覧の初期表示（画面は全件を読み直す。DD-DAT-02）
+        let listTime = try await clock.measure {
+            _ = try await store.snapshot(exportedAt: now)
+        }
+        print("IT-017 取込 \(importTime) / 月の集計 \(summaryTime) / 全件の読込 \(listTime)")
+        XCTAssertLessThan(importTime, .seconds(1))
+        XCTAssertLessThan(summaryTime, .milliseconds(500))
+        XCTAssertLessThan(listTime, .seconds(1))
     }
 }

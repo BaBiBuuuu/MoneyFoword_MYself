@@ -11,11 +11,11 @@ struct TransactionEditView: View {
     @State private var pickingCategory = false
     @State private var confirmDelete = false
     @State private var newTag = ""
-    let original: Transaction?
+    let original: LedgerTransaction?
     /// 未解析トレイから作るとき（FR-IMP-14）
     let rawMailId: UUID?
 
-    init(draft: TransactionDraft, original: Transaction?, rawMailId: UUID? = nil) {
+    init(draft: TransactionDraft, original: LedgerTransaction?, rawMailId: UUID? = nil) {
         _draft = State(initialValue: draft)
         _amountText = State(initialValue: (original?.amountNeedsInput ?? false) || draft.amount == 0 ? "" : String(draft.amount))
         self.original = original
@@ -24,43 +24,9 @@ struct TransactionEditView: View {
 
     var body: some View {
         Form {
-            Section {
-                DatePicker("日時", selection: $draft.date)
-                    .environment(\.timeZone, data.calendar.timeZone)
-                TextField("金額", text: $amountText)
-                    .keyboardType(.numberPad)
-                Picker("種別", selection: $draft.type) {
-                    ForEach(TransactionType.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                }
-                TextField("店名・内容", text: $draft.merchant)
-            }
-            Section("口座") {
-                Picker(draft.type == .transfer ? "振替元" : "口座・カード", selection: $draft.accountId) {
-                    Text("なし").tag(UUID?.none)
-                    ForEach(data.activeAccounts) { a in Text(a.name).tag(Optional(a.id)) }
-                }
-                if draft.type == .transfer || draft.type == .cardPayment {
-                    Picker(draft.type == .transfer ? "振替先" : "カード", selection: $draft.transferAccountId) {
-                        Text("なし").tag(UUID?.none)
-                        ForEach(draft.type == .cardPayment ? data.cards : data.activeAccounts) { a in
-                            Text(a.name).tag(Optional(a.id))
-                        }
-                    }
-                }
-            }
-            Section("分類") {
-                Button { pickingCategory = true } label: {
-                    LabeledContent("カテゴリ", value: data.categoryName(draft.categoryId))
-                }
-                .tint(.primary)
-                NavigationLink {
-                    TagSelectView(selection: $draft.tagIds)
-                } label: {
-                    LabeledContent("タグ", value: data.tagNames(draft.tagIds).map { "#" + $0 }.joined(separator: " "))
-                }
-                TextField("メモ", text: $draft.memo, axis: .vertical)
-                Toggle("計算対象外", isOn: $draft.excluded)
-            }
+            basicSection
+            accountSection
+            classifySection
             if let o = original {
                 actions(for: o)
             }
@@ -88,7 +54,53 @@ struct TransactionEditView: View {
         }
     }
 
-    @ViewBuilder private func actions(for o: Transaction) -> some View {
+    @ViewBuilder private var basicSection: some View {
+        Section {
+            DatePicker("日時", selection: $draft.date)
+                .environment(\.timeZone, data.calendar.timeZone)
+            TextField("金額", text: $amountText)
+                .keyboardType(.numberPad)
+            Picker("種別", selection: $draft.type) {
+                ForEach(TransactionType.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            TextField("店名・内容", text: $draft.merchant)
+        }
+    }
+
+    @ViewBuilder private var accountSection: some View {
+        Section("口座") {
+            Picker(draft.type == .transfer ? "振替元" : "口座・カード", selection: $draft.accountId) {
+                Text("なし").tag(UUID?.none)
+                ForEach(data.activeAccounts) { a in Text(a.name).tag(Optional(a.id)) }
+            }
+            if draft.type == .transfer || draft.type == .cardPayment {
+                Picker(draft.type == .transfer ? "振替先" : "カード", selection: $draft.transferAccountId) {
+                    Text("なし").tag(UUID?.none)
+                    ForEach(draft.type == .cardPayment ? data.cards : data.activeAccounts) { a in
+                        Text(a.name).tag(Optional(a.id))
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var classifySection: some View {
+        Section("分類") {
+            Button { pickingCategory = true } label: {
+                LabeledContent("カテゴリ", value: data.categoryName(draft.categoryId))
+            }
+            .tint(.primary)
+            NavigationLink {
+                TagSelectView(selection: $draft.tagIds)
+            } label: {
+                LabeledContent("タグ", value: data.tagNames(draft.tagIds).map { "#" + $0 }.joined(separator: " "))
+            }
+            TextField("メモ", text: $draft.memo, axis: .vertical)
+            Toggle("計算対象外", isOn: $draft.excluded)
+        }
+    }
+
+    @ViewBuilder private func actions(for o: LedgerTransaction) -> some View {
         Section {
             if o.type == .otherDebit {
                 Menu("カード代金にする") {
@@ -220,6 +232,9 @@ struct TagSelectView: View {
     @Environment(LedgerData.self) private var data
     @Binding var selection: [UUID]
     @State private var newName = ""
+    @State private var renaming: Tag?
+    @State private var renameText = ""
+    @State private var error: String?
 
     var body: some View {
         List {
@@ -251,9 +266,35 @@ struct TagSelectView: View {
                         }
                     }
                     .tint(.primary)
+                    .swipeActions {
+                        Button("削除", role: .destructive) {
+                            selection.removeAll { $0 == tag.id }
+                            Task { try? await AppEnvironment.shared.updater.deleteTag(id: tag.id) }
+                        }
+                        Button("名前を変更") {
+                            renameText = tag.name
+                            renaming = tag
+                        }
+                    }
                 }
+            } footer: {
+                Text("左にスワイプすると、名前の変更と削除ができます。削除すると、付いていた取引からも外れます。")
             }
+            if let error { Text(error).foregroundStyle(.red) }
         }
         .navigationTitle("タグ")
+        .alert("タグの名前", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("名前", text: $renameText)
+            Button("変更") {
+                guard let tag = renaming else { return }
+                let name = renameText
+                Task {
+                    do { try await AppEnvironment.shared.updater.renameTag(id: tag.id, name: name); error = nil }
+                    catch UpdateError.invalid(let m) { error = m }
+                    catch { self.error = error.localizedDescription }
+                }
+            }
+            Button("キャンセル", role: .cancel) {}
+        }
     }
 }

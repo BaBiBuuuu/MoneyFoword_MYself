@@ -4,6 +4,8 @@ import KakeiboCore
 
 /// ObjectiveC の Category と区別するための別名
 typealias LedgerCategory = KakeiboCore.Category
+/// SwiftUI の Transaction と区別するための別名
+typealias LedgerTransaction = KakeiboCore.Transaction
 
 /// 画面が読むデータ（保存のたびに読み直す。DD-UI）
 @MainActor

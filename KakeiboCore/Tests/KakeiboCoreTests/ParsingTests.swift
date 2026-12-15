@@ -241,4 +241,17 @@ final class ParsingTests: XCTestCase {
         XCTAssertNotEqual(MailHasher.hash(b), MailHasher.hash(d))
         XCTAssertEqual(MailHasher.hash(b).count, 64)
     }
+
+    // MARK: FR-IMP-11 口座番号の表示・非表示
+
+    func test_UT106_口座番号の表示と非表示のどちらの書式でも解析できる() {
+        for account in ["お取引口座:普通 1234567\n", "お取引口座:普通 ****567\n", ""] {
+            let m = Fixtures.mail(sender: "smbc_service@dn.smbc.co.jp", subject: "【三井住友銀行】キャッシュカード出金のお知らせ",
+                                  body: account + "お取引内容:ATM出金\nお取引金額:20,000円")
+            let p = Fixtures.parsed(m)
+            XCTAssertEqual(p.template.id, "smbc-withdrawal", account)
+            XCTAssertEqual(p.amount, 20_000, account)
+            XCTAssertEqual(p.fields["description"], "ATM出金", account)
+        }
+    }
 }

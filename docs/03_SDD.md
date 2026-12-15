@@ -3,17 +3,18 @@
 | 項目 | 内容 |
 | --- | --- |
 | 文書番号 | SDD-001 |
-| 版 | 1.0（初版） |
+| 版 | 1.1 |
 | 作成日 | 2026-12-15 |
 | 上流 | [01_SRS.md](01_SRS.md)（SRS-001 1.1）、[02_SAD.md](02_SAD.md)（SAD-001 1.1） |
 | 範囲 | MVP のコンポーネント（SAD 4.3 節で MVP のもの）。v1・EXT のものは扱わない |
-| 次の文書 | 04_UT.md（単体試験）、05_IT.md（結合試験） |
+| 次の文書 | [04_UT.md](04_UT.md)（単体試験）、[05_IT.md](05_IT.md)（結合試験）、[06_ST.md](06_ST.md)（システム試験） |
 
 ## 改版履歴
 
 | 版 | 日付 | 内容 |
 | --- | --- | --- |
 | 1.0 | 2026-12-15 | 初版 |
+| 1.1 | 2026-12-15 | 実装に合わせた修正: 取込ログの `hash` を `contentHash` に改名。`LedgerStore` に `anchors`・`rawMails`・`rawMailsWithBody` を追加し、`latestAnchor` を拡張メソッドに。`ChangeSet` に `upsertCategories`・`deleteAnchorIds`。口座引落は内容名を店名にし、店名の入力を促すのはカード支出だけ（DD-BLD-01）。画面は `LedgerData` で読む（DD-DAT-02）。MVP では `AppShortcutsProvider` に登録しない（DD-INT-01）。13 章のソースを実際のファイルに合わせた。タグの名前の変更・削除（`ChangeSet.deleteTagIds`）を追加 |
 
 ---
 
@@ -124,7 +125,7 @@ classDiagram
         +String subject
         +String? body
         +Date receivedAt
-        +String hash
+        +String contentHash
         +RawMailResult result
         +String? templateId
         +String? failureReason
@@ -195,17 +196,19 @@ classDiagram
     direction LR
     class LedgerStore {
         <<protocol>>
-        +rawMailExists(hash) Bool
+        +rawMailExists(contentHash) Bool
         +rawMail(id) RawMail?
+        +rawMails(inboxOnly) [RawMail]
+        +rawMailsWithBody(receivedBefore) [RawMail]
         +accounts() [Account]
         +categories() [Category]
         +tags() [Tag]
         +transaction(id) Transaction?
         +transactions(TransactionQuery) [Transaction]
-        +latestAnchor(accountId, notAfter) BalanceAnchor?
+        +anchors(accountId) [BalanceAnchor]
         +budgets() [Budget]
         +alertLogs(month) [BudgetAlertLog]
-        +snapshot() BackupSnapshot
+        +snapshot(exportedAt) BackupSnapshot
         +commit(ChangeSet)
         +replaceAll(BackupSnapshot)
     }
@@ -228,13 +231,16 @@ classDiagram
     }
     class ChangeSet {
         +[Account] upsertAccounts
+        +[Category] upsertCategories
         +[Transaction] upsertTransactions
         +[UUID] deleteTransactionIds
         +[RawMail] upsertRawMails
         +[Tag] upsertTags
+        +[UUID] deleteTagIds
         +[Budget] upsertBudgets
         +[UUID] deleteBudgetIds
         +[BalanceAnchor] insertAnchors
+        +[UUID] deleteAnchorIds
         +[BudgetAlertLog] insertAlertLogs
     }
     LedgerStore ..> ChangeSet
@@ -242,7 +248,7 @@ classDiagram
 
 | DD | 内容 | 由来 |
 | --- | --- | --- |
-| DD-PRT-01 | `LedgerStore`（`async throws`）。`commit` は `ChangeSet` 全体を 1 回の保存で反映し、失敗したら何も反映しない。`TransactionQuery` は `occurredFrom/To`（半開区間）、`effectiveAfter`、`accountIds`（`accountId` か `transferAccountId` が一致）、`types`、`statuses`、`templateIds`、`needsInput` を持ち、指定のない条件は絞り込まない | SAD IFC-03, AD-08, NFR-05 |
+| DD-PRT-01 | `LedgerStore`（`async throws`）。`commit` は `ChangeSet` 全体を 1 回の保存で反映し、失敗したら何も反映しない。`TransactionQuery` は `occurredFrom/To`（半開区間）、`effectiveAfter`、`accountIds`（`accountId` か `transferAccountId` が一致）、`types`、`statuses`、`templateIds`、`needsInput` を持ち、指定のない条件は絞り込まない。最新の基準点は拡張メソッド `latestAnchor(accountId:)`（`anchors` の `at` が最大のもの） | SAD IFC-03, AD-08, NFR-05 |
 | DD-PRT-02 | `Notifier` と、通知内容の値型 `RecordedNotice`（`transactionId`、`title`、`body`、`needsInput`）、`UnparsedNotice`（`rawMailId`、`title`、`body`）、`BudgetNotice`（`budgetId`、`title`、`body`）。文言は KakeiboCore の DD-NTC-01 が作る | SAD IFC-04 |
 | DD-PRT-03 | `Clock`。本番の `SystemClock` は `now` を秒に切り捨てる。試験用の `FixedClock` | SAD IFC-05, DC-02 |
 | DD-PRT-04 | `TemplateSource`。本番・試験とも `BundledTemplateSource`（`Bundle.module` の `Resources/Templates/*.json` と `issuers.json`） | SAD IFC-06 |
@@ -490,7 +496,7 @@ public enum BuildPlan: Equatable, Sendable {
 | `accountId` | DD-BLD-02 |
 | `transferAccountId` | `cardPayment` のときだけ、DD-BLD-03 で一致したカード |
 | `amount`・`amountNeedsInput` | 金額が取れれば その値・false。取れず `amountRequired == false` なら 0・true（BR-15） |
-| `merchant`・`merchantNeedsInput` | `merchantFields` を順に試し、最初に取れた値。なければ `defaultMerchant`。値が `merchantPlaceholderPattern` に一致したら空にする。最終的に空なら `merchantNeedsInput = true` |
+| `merchant`・`merchantNeedsInput` | `merchantFields` を順に試し、最初に取れた値。なければ `defaultMerchant`。`debit` でまだ空なら `description` の値。値が `merchantPlaceholderPattern` に一致したら空にする。最終的に空で、かつ `cardSpend` のときだけ `merchantNeedsInput = true`（引落・入出金は内容名や既定の名前で足りるため） |
 | `debitLabel` | `debit` のとき `description` の値 |
 | `occurredAt` | `debit` は `scheduledDate`、それ以外は `datetime` → `date` → 受信日時の順 |
 | `effectiveAt` | DD-BLD-04 |
@@ -814,7 +820,7 @@ sequenceDiagram
 | `BudgetEntity` | `Budget` | `month` は `"2026-12"` か `nil` |
 | `BudgetAlertLogEntity` | `BudgetAlertLog` | |
 | `BalanceAnchorEntity` | `BalanceAnchor` | |
-| `RawMailEntity` | `RawMail` | `hash` で検索する |
+| `RawMailEntity` | `RawMail` | `contentHash` で検索する |
 
 関連（`@Relationship`）は使わず、ID で参照する（ドメイン型との変換を単純にするため）。各エンティティの `id` に `@Attribute(.unique)` を付ける。スキーマは `KakeiboSchemaV1: VersionedSchema` とし、`KakeiboMigrationPlan` の段階は空から始める（DR-06）。
 
@@ -824,7 +830,7 @@ sequenceDiagram
 - `transactions(_ q:)`: `occurredFrom/To` か `effectiveAfter` があれば `#Predicate` で日付の範囲を絞り、残りの条件はメモリ上で絞る。
 - `commit(_:)`: 変更を `ModelContext` に反映し、`save()` を 1 回呼ぶ。失敗したら `rollback()` して例外を投げる（AD-08）。
 - `replaceAll(_:)`: 全エンティティを消してから入れ直し、`save()` を 1 回呼ぶ。
-- 画面は同じ `ModelContainer` の `mainContext` から `@Query` で読む。
+- 保存のたびに `Notification.Name.ledgerDidChange` をメインスレッドで出す。画面は `LedgerData`（`@Observable`）が `snapshot` で全件を読み直し、ドメイン型のまま計算に渡す（個人の件数なら十分速い。NFR-04 は ST で確かめる）。
 
 ### 12.5 DD-DAT-03 初期データ
 
@@ -848,7 +854,7 @@ struct ImportMailIntent: AppIntent {
 }
 ```
 
-`perform` は KakeiboCore の失敗を例外にしない（AD-09）。`AppShortcutsProvider` にも登録し、ショートカットのアクション一覧で見つけやすくする。
+`perform` は KakeiboCore の失敗を例外にしない（AD-09）。MVP では `AppShortcutsProvider` に登録しない（引数が必須のインテントを登録すると Siri の言い回しの定義が要るため）。アクションはショートカット App の「Kakeibo」から選べる。
 
 ### 12.7 DD-NTF-01 `UserNotificationNotifier`
 
@@ -887,7 +893,7 @@ struct ImportMailIntent: AppIntent {
 | DD-UI-08 | `MoreView`（UI-05） | 取込設定（発信元ごとの差出人とコピー、ショートカットを開く、サンプルで試す）、カテゴリとタグ、通知設定、バックアップ（JSON 書き出し・読み込み、CSV 書き出し）、元メールの保持日数 | DD-TPL-02, DD-BAK-01, 02 |
 | DD-UI-09 | `CategoryPickerView` | 大項目 → 中項目の 2 段で選ぶ。通知の「カテゴリ変更」からも開く | DD-UPD-01 |
 
-**サンプルで試す（FR-IMP-17）**: 同梱のサンプル（`Resources/Samples/*.txt`、架空の値）を、メモリ上の `LedgerStore` を使う別の `ImportUseCase` に通し、結果（選ばれたテンプレート、取り出した項目、作られる取引）を表示する。実データには保存しない。
+**サンプルで試す（FR-IMP-17）**: 同梱のサンプル（`Resources/Samples/samples.json`、架空の値）を、メモリ上の `LedgerStore` を使う別の `ImportUseCase` に通し、結果（選ばれたテンプレート、取り出した項目、作られる取引）を表示する。実データには保存しない。
 
 すべての画面で、文字はシステムの文字スタイル、色はシステムの色を使い、金額には VoiceOver 用に「1280円」のように読める `accessibilityLabel` を付ける（NFR-06）。
 
@@ -895,45 +901,45 @@ struct ImportMailIntent: AppIntent {
 
 | ファイル | ジョブ | 内容 |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | `unit-tests` | macOS ランナーで `swift test --package-path KakeiboCore --enable-code-coverage` |
-| 同上 | `integration-tests` | `brew install xcodegen` → `xcodegen --spec App/project.yml` → `xcodebuild test -scheme Kakeibo -destination 'platform=iOS Simulator,name=<既定の iPhone>' CODE_SIGNING_ALLOWED=NO` |
-| 同上 | `ipa` | 試験の 2 ジョブが通ったら、`xcodebuild build -sdk iphoneos CODE_SIGNING_ALLOWED=NO` でビルドし、`Payload/Kakeibo.app` を zip した `Kakeibo.ipa` を成果物として残す（AltServer で導入。SAD AD-11） |
+| `.github/workflows/ci.yml` | `unit-tests` | macOS ランナーの `KakeiboCore` で `swift test --parallel --xunit-output`。結果の XML とログを成果物に残す |
+| 同上 | `integration-tests` | `brew install xcodegen` → `xcodegen --spec App/project.yml` → 使える iPhone シミュレータを `simctl` で選ぶ → `xcodebuild test -scheme Kakeibo -destination id=<UDID> CODE_SIGNING_ALLOWED=NO`。ログと `.xcresult` を成果物に残す |
+| 同上 | `ipa` | 試験の 2 ジョブと並行して、`xcodebuild build -sdk iphoneos CODE_SIGNING_ALLOWED=NO` でビルドし、`Payload/Kakeibo.app` を zip した `Kakeibo.ipa` を成果物として残す（AltServer で導入。SAD AD-11） |
 
 ---
 
 ## 13. トレーサビリティ（DD ↔ SAD・SRS・ソース）
 
-| DD | コンポーネント | 主な要求 | ソース（予定） |
+| DD | コンポーネント | 主な要求 | ソース |
 | --- | --- | --- | --- |
-| DD-DOM-01〜09 | 共通 | DR-01, DR-02, BR-01, BR-02 | `KakeiboCore/Sources/KakeiboCore/Domain/*.swift` |
-| DD-PRT-01〜04 | 共通 | NFR-05, NFR-13 | `Ports/*.swift` |
+| DD-DOM-01〜09 | 共通 | DR-01, DR-02, BR-01, BR-02 | `KakeiboCore/Sources/KakeiboCore/Domain/Account.swift`・`Transaction.swift`・`Category.swift`・`Records.swift` |
+| DD-PRT-01〜04 | 共通 | NFR-05, NFR-13 | `Ports/Ports.swift`、試験用 `Ports/InMemoryLedgerStore.swift` |
 | DD-PAR-01 | C-04 | FR-IMP-21 | `Templates/TextNormalizer.swift` |
-| DD-PAR-02 | C-04 | FR-IMP-05 | `Templates/SenderAddress.swift` |
+| DD-PAR-02 | C-04 | FR-IMP-05 | `Templates/TextNormalizer.swift`（`SenderAddress`） |
 | DD-PAR-03 | C-04 | FR-IMP-05, FR-IMP-20 | `Templates/TemplateEngine.swift` |
-| DD-PAR-04 | C-04 | FR-IMP-06, FR-IMP-07, FR-IMP-11 | `Templates/FieldExtractor.swift` |
+| DD-PAR-04 | C-04 | FR-IMP-06, FR-IMP-07, FR-IMP-11 | `Templates/ValueParsers.swift`（`FieldExtractor`） |
 | DD-PAR-05 | C-04 | FR-IMP-06, BR-14 | `Templates/ValueParsers.swift` |
 | DD-PAR-06 | C-04 | FR-IMP-05〜07 | `Templates/TemplateEngine.swift` |
-| DD-TPL-01, 02 | C-05 | FR-TPL-01, FR-IMP-15 | `Templates/MailTemplate.swift`、`Templates/Issuer.swift` |
+| DD-TPL-01, 02 | C-05 | FR-TPL-01, FR-IMP-15 | `Templates/MailTemplate.swift`（`Issuer` を含む）、`Resources/Templates/issuers.json` |
 | DD-TPL-03, 04 | C-05 | FR-TPL-01, FR-TPL-02, NFR-11 | `Templates/TemplateCatalog.swift` |
-| DD-TPL-05 | C-05 | FR-IMP-08〜10, FR-IMP-19, FR-IMP-20 | `Resources/Templates/*.json` |
-| DD-HSH-01, 02 | C-14 | FR-IMP-04 | `Import/SHA256.swift`、`Import/MailHasher.swift` |
-| DD-BLD-01〜05 | C-06 | FR-IMP-06, 09, 10, 19, 22, FR-BAL-05, BR-03, BR-13, BR-15, FR-CAT-02 | `Import/TransactionBuilder.swift`、`Import/AccountResolver.swift`、`Import/DebitClassifier.swift` |
-| DD-REC-01 | C-07 | FR-IMP-12, BR-05 | `Reconcile/ProvisionalMatcher.swift` |
-| DD-REC-02 | C-07 | FR-BAL-08, BR-09 | `Reconcile/FailedDebitMatcher.swift` |
-| DD-REC-03 | C-07 | FR-BAL-06, BR-06 | `Reconcile/DebitLabelLearner.swift` |
-| DD-BAL-01 | C-09 | FR-BAL-07, FR-IMP-13, BR-02, BR-04 | `Ledger/StatusResolver.swift` |
+| DD-TPL-05 | C-05 | FR-IMP-08〜10, FR-IMP-19, FR-IMP-20 | `Resources/Templates/*.json`、見本 `Resources/Samples/samples.json`・`Templates/SampleMails.swift` |
+| DD-HSH-01, 02 | C-14 | FR-IMP-04 | `Import/SHA256.swift`（`MailHasher` を含む） |
+| DD-BLD-01〜05 | C-06 | FR-IMP-06, 09, 10, 19, 22, FR-BAL-05, BR-03, BR-13, BR-15, FR-CAT-02 | `Import/TransactionBuilder.swift`（`AccountResolver`・`DebitClassifier` を含む） |
+| DD-REC-01 | C-07 | FR-IMP-12, BR-05 | `Reconcile/Reconcilers.swift`（`ProvisionalMatcher`） |
+| DD-REC-02 | C-07 | FR-BAL-08, BR-09 | `Reconcile/Reconcilers.swift`（`FailedDebitMatcher`） |
+| DD-REC-03 | C-07 | FR-BAL-06, BR-06 | `Reconcile/Reconcilers.swift`（`DebitLabelLearner`） |
+| DD-BAL-01 | C-09 | FR-BAL-07, FR-IMP-13, BR-02, BR-04 | `Ledger/BalanceCalculator.swift`（`StatusResolver`） |
 | DD-BAL-02〜04 | C-09 | FR-BAL-02, 04, 09, 10, BR-07, BR-11 | `Ledger/BalanceCalculator.swift` |
 | DD-CAL-01, 02 | C-08 | FR-SUM-01, 02, 04, FR-TRX-03, BR-10 | `Ledger/LedgerCalculator.swift` |
 | DD-CAL-03〜05 | C-08 | FR-BUD-01〜05 | `Ledger/BudgetCalculator.swift` |
-| DD-IMP-01〜03 | C-03 | FR-IMP-01〜07, 12, 18, FR-NTF-01, FR-BUD-05, NFR-05 | `Import/ImportUseCase.swift`、`Import/ImportService.swift` |
-| DD-UPD-01, 02 | C-20 | FR-NTF-02, 03, 05, 06, FR-TRX-01〜05, FR-BAL-03, 06, FR-IMP-14, DR-03, IF-03 | `UseCases/TransactionUpdater.swift`、`UseCases/NoteInputParser.swift` |
+| DD-IMP-01〜03 | C-03 | FR-IMP-01〜07, 12, 18, FR-NTF-01, FR-BUD-05, NFR-05 | `Import/ImportUseCase.swift`（`ImportService` を含む） |
+| DD-UPD-01, 02 | C-20 | FR-NTF-02, 03, 05, 06, FR-TRX-01〜05, FR-BAL-03, 06, FR-IMP-14, DR-03, IF-03 | `UseCases/TransactionUpdater.swift`、`UseCases/NoticeFormatter.swift`（`NoteInputParser`） |
 | DD-NTC-01, DD-FMT-01 | C-11（文言）, C-01 | FR-NTF-01, 04, 06, FR-BUD-05 | `UseCases/NoticeFormatter.swift`、`Domain/YenFormatter.swift` |
-| DD-BAK-01, 02 | C-13 | FR-BAK-01〜03, IF-04, IF-05 | `Backup/BackupCodec.swift`、`Backup/CSVExporter.swift` |
+| DD-BAK-01, 02 | C-13 | FR-BAK-01〜03, IF-04, IF-05 | `Backup/BackupCodec.swift`（`CSVExporter` を含む） |
 | DD-MNT-01 | C-16 | DR-04, FR-BAK-04 | `UseCases/MaintenanceUseCase.swift` |
-| DD-APP-01, 02 | C-16, C-12 | NFR-02, NFR-09, NFR-12 | `App/Kakeibo/App/*.swift`、`App/project.yml` |
-| DD-DAT-01〜03 | C-12 | DR-01, DR-05, DR-06, FR-CAT-01 | `App/Kakeibo/Persistence/*.swift` |
+| DD-APP-01, 02 | C-16, C-12 | NFR-02, NFR-09, NFR-12 | `App/Kakeibo/App/KakeiboApp.swift`・`AppEnvironment.swift`、`App/project.yml` |
+| DD-DAT-01〜03 | C-12 | DR-01, DR-05, DR-06, FR-CAT-01 | `App/Kakeibo/Persistence/Entities.swift`・`SwiftDataLedgerStore.swift` |
 | DD-INT-01 | C-02 | FR-IMP-01, 02, IF-01 | `App/Kakeibo/Intents/ImportMailIntent.swift` |
-| DD-NTF-01, 02 | C-11 | FR-NTF-01〜06, FR-IMP-18, FR-BUD-05, FR-BAK-04 | `App/Kakeibo/Notifications/*.swift` |
-| DD-SET-01 | C-15 | FR-NTF-04, DR-04 | `App/Kakeibo/App/AppSettings.swift` |
-| DD-UI-01〜09 | C-01 | UI-01〜08, FR-TRX-*, FR-SUM-*, FR-BUD-*, FR-BAL-*, FR-IMP-14〜17, FR-NTF-07, FR-BAK-*, NFR-06 | `App/Kakeibo/Views/*.swift` |
-| DD-CI-01 | — | CON-08 | `.github/workflows/*.yml` |
+| DD-NTF-01, 02 | C-11 | FR-NTF-01〜06, FR-IMP-18, FR-BUD-05, FR-BAK-04 | `App/Kakeibo/Notifications/UserNotificationNotifier.swift`・`NotificationResponder.swift` |
+| DD-SET-01 | C-15 | FR-NTF-04, DR-04 | `App/Kakeibo/App/AppEnvironment.swift`（`AppSettings`） |
+| DD-UI-01〜09 | C-01 | UI-01〜08, FR-TRX-*, FR-SUM-*, FR-BUD-*, FR-BAL-*, FR-IMP-14〜17, FR-NTF-07, FR-BAK-*, NFR-06 | `App/Kakeibo/Views/*.swift`（`LedgerData` を含む） |
+| DD-CI-01 | — | CON-08 | `.github/workflows/ci.yml` |

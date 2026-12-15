@@ -57,7 +57,7 @@ struct RouteView: View {
 /// 取込の直後でも開けるよう、保存先から 1 件読む
 struct TransactionLoader: View {
     let id: UUID
-    @State private var loaded: Transaction??
+    @State private var loaded: LedgerTransaction??
 
     var body: some View {
         Group {
@@ -89,7 +89,7 @@ struct EnvironmentWarning: View {
 /// 取引 1 行
 struct TransactionRow: View {
     @Environment(LedgerData.self) private var data
-    let t: Transaction
+    let t: LedgerTransaction
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {

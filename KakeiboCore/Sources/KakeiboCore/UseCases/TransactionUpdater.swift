@@ -113,6 +113,15 @@ public struct TransactionUpdater: Sendable {
     /// 手入力の追加・編集（FR-TRX-01, 02）
     @discardableResult
     public func save(_ draft: TransactionDraft) async throws -> Transaction {
+        let t = try await apply(draft)
+        var c = ChangeSet()
+        c.upsertTransactions = [t]
+        try await store.commit(c)
+        return t
+    }
+
+    /// 下書きを取引にする（保存はしない）
+    private func apply(_ draft: TransactionDraft, rawMailId: UUID? = nil) async throws -> Transaction {
         if draft.type == .transfer && (draft.accountId == nil || draft.transferAccountId == nil) {
             throw UpdateError.invalid("振替には振替元と振替先が必要です")
         }
@@ -130,6 +139,7 @@ public struct TransactionUpdater: Sendable {
                             amount: draft.amount, type: draft.type, status: .confirmed,
                             createdAt: now, updatedAt: now)
         }
+        if let rawMailId { t.rawMailId = rawMailId }
         t.amount = draft.amount
         t.amountNeedsInput = false
         t.type = draft.type
@@ -142,9 +152,6 @@ public struct TransactionUpdater: Sendable {
         t.memo = draft.memo
         t.excluded = draft.excluded
         t.updatedAt = now
-        var c = ChangeSet()
-        c.upsertTransactions = [t]
-        try await store.commit(c)
         return t
     }
 
@@ -225,16 +232,14 @@ public struct TransactionUpdater: Sendable {
         guard var raw = try await store.rawMail(id: rawMailId) else { throw UpdateError.notFound }
         var d = draft
         d.id = nil
-        let t = try await save(d)
-        var linked = t
-        linked.rawMailId = raw.id
+        let t = try await apply(d, rawMailId: raw.id)
         raw.isResolved = true
         raw.transactionId = t.id
         var c = ChangeSet()
-        c.upsertTransactions = [linked]
+        c.upsertTransactions = [t]
         c.upsertRawMails = [raw]
         try await store.commit(c)
-        return linked
+        return t
     }
 
     /// 未解析トレイのメールを破棄する（ログは残す）
@@ -263,6 +268,31 @@ public struct TransactionUpdater: Sendable {
     public func deleteBudget(id: UUID) async throws {
         var c = ChangeSet()
         c.deleteBudgetIds = [id]
+        try await store.commit(c)
+    }
+
+    /// タグの名前を変える（FR-CAT-03）
+    public func renameTag(id: UUID, name: String) async throws {
+        let n = TextNormalizer.normalize(name)
+        guard !n.isEmpty else { throw UpdateError.invalid("タグの名前を入れてください") }
+        let tags = try await store.tags()
+        guard var tag = tags.first(where: { $0.id == id }) else { throw UpdateError.notFound }
+        if tags.contains(where: { $0.id != id && TextNormalizer.key($0.name) == TextNormalizer.key(n) }) {
+            throw UpdateError.invalid("同じ名前のタグがあります")
+        }
+        tag.name = n
+        var c = ChangeSet()
+        c.upsertTags = [tag]
+        try await store.commit(c)
+    }
+
+    /// タグを消し、付いていた取引から外す（FR-CAT-03）
+    public func deleteTag(id: UUID) async throws {
+        var c = ChangeSet()
+        c.deleteTagIds = [id]
+        c.upsertTransactions = try await store.transactions(.all)
+            .filter { $0.tagIds.contains(id) }
+            .map { var t = $0; t.tagIds.removeAll { $0 == id }; t.updatedAt = clock.now; return t }
         try await store.commit(c)
     }
 
