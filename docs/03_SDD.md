@@ -1,0 +1,939 @@
+# ソフトウェア詳細設計書（SDD）自動家計簿アプリ
+
+| 項目 | 内容 |
+| --- | --- |
+| 文書番号 | SDD-001 |
+| 版 | 1.0（初版） |
+| 作成日 | 2026-12-15 |
+| 上流 | [01_SRS.md](01_SRS.md)（SRS-001 1.1）、[02_SAD.md](02_SAD.md)（SAD-001 1.1） |
+| 範囲 | MVP のコンポーネント（SAD 4.3 節で MVP のもの）。v1・EXT のものは扱わない |
+| 次の文書 | 04_UT.md（単体試験）、05_IT.md（結合試験） |
+
+## 改版履歴
+
+| 版 | 日付 | 内容 |
+| --- | --- | --- |
+| 1.0 | 2026-12-15 | 初版 |
+
+---
+
+## 1. 設計の前提
+
+### 1.1 言語・ツール
+
+| 項目 | 決定 |
+| --- | --- |
+| 言語 | Swift（ツールバージョン 5.10、Swift 5 言語モード）。KakeiboCore の公開型はすべて `Sendable` |
+| KakeiboCore の依存 | Foundation のみ（SAD AD-02, AD-12）。macOS 14 / iOS 17 と、Swift for Windows でビルドできること |
+| 正規表現 | `NSRegularExpression`（Windows の Foundation でも動くため） |
+| 単体試験 | XCTest（`swift test` で macOS・Windows とも動く） |
+| アプリ | SwiftUI、SwiftData、App Intents、UserNotifications、Swift Charts。iOS 17.0 以上 |
+| プロジェクト | XcodeGen の `App/project.yml`（SAD AD-10） |
+
+### 1.2 全体に通す約束
+
+| ID | 約束 | 理由 |
+| --- | --- | --- |
+| DC-01 | 金額は `Int`（円）。型別名 `Yen = Int` | BR-14 |
+| DC-02 | ドメインの日時はすべて秒単位に切り捨てた `Date`。現在時刻は `Clock` から取る | バックアップの往復で値が一致するように（IF-04）。試験で時刻を固定できるように |
+| DC-03 | 日付の計算（月・日の境目、0:00）は `Clock.calendar`（グレゴリオ暦・端末のタイムゾーン）で行う。メールの日時の解釈だけは Asia/Tokyo 固定 | BR-04「端末の時刻」。メールは日本時間で書かれている |
+| DC-04 | 文字列の比較は、正規化（DD-PAR-01）してから行う | 全角・半角の揺れ（FR-IMP-21） |
+| DC-05 | KakeiboCore の処理は、例外を投げる代わりに結果の型（`enum`）で失敗を返す。保存ポートの失敗だけは `throws` | 失敗の種類を試験で確かめやすくする |
+| DC-06 | ID は `UUID`。初期カテゴリは `key`（例 `food.convenience`）でも引ける | テンプレートからカテゴリを指定するため |
+
+### 1.3 ソースの構成
+
+SAD 9.2 節のとおり。ファイルと DD の対応は 13 章の表にまとめる。
+
+---
+
+## 2. ドメインモデル（DD-DOM）
+
+### 2.1 クラス図
+
+```mermaid
+classDiagram
+    direction LR
+    class Account {
+        +UUID id
+        +String name
+        +AccountKind kind
+        +String? issuerKey
+        +[String] mailAliases
+        +UUID? debitAccountId
+        +[String] debitLabels
+        +Int sortOrder
+        +Bool isArchived
+    }
+    class Transaction {
+        +UUID id
+        +Date occurredAt
+        +Date effectiveAt
+        +Yen amount
+        +TransactionType type
+        +TransactionStatus status
+        +UUID? accountId
+        +UUID? transferAccountId
+        +String merchant
+        +String? debitLabel
+        +Bool merchantNeedsInput
+        +Bool amountNeedsInput
+        +UUID? categoryId
+        +[UUID] tagIds
+        +String memo
+        +Bool excluded
+        +UUID? rawMailId
+        +String? templateId
+        +Date createdAt
+        +Date updatedAt
+    }
+    class Category {
+        +UUID id
+        +String? key
+        +String name
+        +UUID? parentId
+        +CategoryKind kind
+        +Int sortOrder
+        +String icon
+    }
+    class Tag {
+        +UUID id
+        +String name
+        +String colorHex
+    }
+    class Budget {
+        +UUID id
+        +YearMonth? month
+        +UUID? categoryId
+        +Yen amount
+    }
+    class BudgetAlertLog {
+        +UUID budgetId
+        +YearMonth month
+        +Int threshold
+    }
+    class BalanceAnchor {
+        +UUID id
+        +UUID accountId
+        +Date at
+        +Yen amount
+    }
+    class RawMail {
+        +UUID id
+        +String sender
+        +String subject
+        +String? body
+        +Date receivedAt
+        +String hash
+        +RawMailResult result
+        +String? templateId
+        +String? failureReason
+        +UUID? transactionId
+        +Bool isResolved
+    }
+    class TransactionType {
+        <<enumeration>>
+        cardSpend
+        cardPayment
+        otherDebit
+        withdrawal
+        deposit
+        transfer
+    }
+    class TransactionStatus {
+        <<enumeration>>
+        provisional
+        confirmed
+        scheduled
+        failed
+    }
+    Account "1" --> "*" Transaction : accountId
+    Account "1" --> "*" BalanceAnchor
+    Category "1" --> "*" Transaction
+    Tag "*" --> "*" Transaction
+    RawMail "1" --> "0..1" Transaction
+    Budget "1" --> "*" BudgetAlertLog
+    Transaction --> TransactionType
+    Transaction --> TransactionStatus
+```
+
+### 2.2 型の定義
+
+| DD | 型 | 内容 | 由来 |
+| --- | --- | --- | --- |
+| DD-DOM-01 | `Account`、`AccountKind { bank, card }` | 口座とカード。`issuerKey` は発信元キー（DD-TPL-02）。`mailAliases` はメールに書かれるカード名（例 `Olive/クレジット`、正規化済み）。`debitLabels` は引落の内容名（カードのみ） | FR-BAL-01, FR-IMP-22, BR-03 |
+| DD-DOM-02 | `Transaction`、`TransactionType`、`TransactionStatus` | 取引 1 件。種別ごとの口座の持ち方は表 2.3 | BR-01, BR-02, BR-13, BR-15 |
+| DD-DOM-03 | `Category`、`CategoryKind { expense, income }`、`DefaultCategories` | 2 階層のカテゴリ。`DefaultCategories.all` が付録 A の初期値を `key` 付きで返す。`key` の例: `uncategorized`、`food.convenience`、`transport.train`、`income.other` | FR-CAT-01, FR-CAT-02 |
+| DD-DOM-04 | `Tag` | 名前は正規化して一意 | FR-CAT-03 |
+| DD-DOM-05 | `Budget`、`BudgetAlertLog`、`YearMonth` | `month == nil` は毎月。`categoryId == nil` は全体予算。`YearMonth` は `"2026-12"` 形式で Codable | FR-BUD-01, FR-BUD-02, FR-BUD-05 |
+| DD-DOM-06 | `BalanceAnchor` | 残高（銀行）または未払い額（カード）の基準点 | BR-07, BR-08, BR-11 |
+| DD-DOM-07 | `RawMail`、`RawMailResult { success, failed, ignored }` | 取込ログ。`body` は保持日数を過ぎると `nil`。`isResolved` は未解析トレイで処理済み（取引化・破棄）か | FR-IMP-03, FR-IMP-14, DR-04 |
+| DD-DOM-08 | `MailInput` | App Intent の引数（`body`、`subject`、`sender`、`receivedAt`） | IF-01 |
+| DD-DOM-09 | `CoreSettings` | `showAmountInNotification`（既定 true）、`rawMailRetentionDays`（90。0 は消さない）、`provisionalStaleDays`（45）、`backupReminderEnabled`（true）、`backupReminderIntervalDays`（30） | FR-NTF-04, DR-04, TBD-06, FR-BAK-04 |
+
+### 2.3 取引種別と口座の持ち方
+
+| `type` | 意味（SRS BR-01） | `accountId` | `transferAccountId` | 家計簿 | 初期の `status` |
+| --- | --- | --- | --- | --- | --- |
+| `cardSpend` | カード支出 | カード | — | 支出 | 仮 or 確定（テンプレート） |
+| `cardPayment` | 口座引落（カード代金） | 引き落とされる銀行口座 | 代金を払うカード | 計上しない | 予定 |
+| `otherDebit` | 口座引落（その他） | 銀行口座 | — | 支出 | 予定 |
+| `withdrawal` | 即時出金 | 銀行口座 | — | 支出 | 確定 |
+| `deposit` | 入金 | 銀行口座 | — | 収入 | 確定 |
+| `transfer` | 振替 | 出金元 | 入金先 | 計上しない | 確定 |
+
+手入力で口座を選ばない取引（`accountId == nil`）は、現金など口座の外の支出・収入として集計だけに使う。
+
+---
+
+## 3. ポート（DD-PRT）
+
+KakeiboCore が外に求めるもの。アプリ側（C-11, C-12）が実装し、単体試験では偽物を使う。
+
+```mermaid
+classDiagram
+    direction LR
+    class LedgerStore {
+        <<protocol>>
+        +rawMailExists(hash) Bool
+        +rawMail(id) RawMail?
+        +accounts() [Account]
+        +categories() [Category]
+        +tags() [Tag]
+        +transaction(id) Transaction?
+        +transactions(TransactionQuery) [Transaction]
+        +latestAnchor(accountId, notAfter) BalanceAnchor?
+        +budgets() [Budget]
+        +alertLogs(month) [BudgetAlertLog]
+        +snapshot() BackupSnapshot
+        +commit(ChangeSet)
+        +replaceAll(BackupSnapshot)
+    }
+    class Notifier {
+        <<protocol>>
+        +notifyRecorded(RecordedNotice)
+        +notifyUnparsed(UnparsedNotice)
+        +notifyBudget(BudgetNotice)
+        +scheduleBackupReminder(Date?)
+    }
+    class Clock {
+        <<protocol>>
+        +now Date
+        +calendar Calendar
+    }
+    class TemplateSource {
+        <<protocol>>
+        +templateFiles() [Data]
+        +issuerFile() Data
+    }
+    class ChangeSet {
+        +[Account] upsertAccounts
+        +[Transaction] upsertTransactions
+        +[UUID] deleteTransactionIds
+        +[RawMail] upsertRawMails
+        +[Tag] upsertTags
+        +[Budget] upsertBudgets
+        +[UUID] deleteBudgetIds
+        +[BalanceAnchor] insertAnchors
+        +[BudgetAlertLog] insertAlertLogs
+    }
+    LedgerStore ..> ChangeSet
+```
+
+| DD | 内容 | 由来 |
+| --- | --- | --- |
+| DD-PRT-01 | `LedgerStore`（`async throws`）。`commit` は `ChangeSet` 全体を 1 回の保存で反映し、失敗したら何も反映しない。`TransactionQuery` は `occurredFrom/To`（半開区間）、`effectiveAfter`、`accountIds`（`accountId` か `transferAccountId` が一致）、`types`、`statuses`、`templateIds`、`needsInput` を持ち、指定のない条件は絞り込まない | SAD IFC-03, AD-08, NFR-05 |
+| DD-PRT-02 | `Notifier` と、通知内容の値型 `RecordedNotice`（`transactionId`、`title`、`body`、`needsInput`）、`UnparsedNotice`（`rawMailId`、`title`、`body`）、`BudgetNotice`（`budgetId`、`title`、`body`）。文言は KakeiboCore の DD-NTC-01 が作る | SAD IFC-04 |
+| DD-PRT-03 | `Clock`。本番の `SystemClock` は `now` を秒に切り捨てる。試験用の `FixedClock` | SAD IFC-05, DC-02 |
+| DD-PRT-04 | `TemplateSource`。本番・試験とも `BundledTemplateSource`（`Bundle.module` の `Resources/Templates/*.json` と `issuers.json`） | SAD IFC-06 |
+
+---
+
+## 4. メールの解析（DD-PAR・DD-TPL）
+
+### 4.1 解析の流れ
+
+```mermaid
+flowchart TD
+    IN["MailInput"] --> N1["DD-PAR-01 正規化<br/>件名・本文"]
+    IN --> N2["DD-PAR-02 差出人アドレスの取り出し"]
+    N1 & N2 --> M["DD-PAR-03 テンプレートの選択<br/>差出人 → 件名 → 本文の条件<br/>priority の大きい順"]
+    M -- 一致なし --> REG{"差出人は登録済みの<br/>発信元？"}
+    REG -- いいえ --> NA["notApplicable（対象外）"]
+    REG -- はい --> F1["failed（テンプレートなし）"]
+    M -- "action = ignore" --> IG["ignored（対象外）"]
+    M -- "action = record" --> X["DD-PAR-04 項目の抽出"]
+    X --> V["DD-PAR-05 値の変換<br/>金額・日時"]
+    V --> R{"必須項目が<br/>そろった？"}
+    R -- いいえ --> F2["failed（必須項目なし）"]
+    R -- はい --> OK["parsed(ParsedMail)"]
+```
+
+`TemplateEngine.parse(_ mail: MailInput, catalog: TemplateCatalog) -> ParseOutcome`（DD-PAR-06）がこの流れをまとめる。
+
+```swift
+public enum ParseOutcome: Equatable, Sendable {
+    case parsed(ParsedMail)
+    case ignored(templateId: String)
+    case notApplicable
+    case failed(templateId: String?, reason: ParseFailure)
+}
+public enum ParseFailure: Equatable, Sendable {
+    case noTemplateForSubject          // 登録済みの差出人だが件名が合わない
+    case missingField(String)          // 必須項目が取れない
+    case invalidValue(field: String, raw: String)  // 金額・日付に変換できない
+}
+public struct ParsedMail: Equatable, Sendable {
+    public var template: MailTemplate
+    public var issuer: Issuer
+    public var fields: [String: String]   // 正規化・整形済みの生の値
+    public var amount: Yen?
+    public var occurredAt: Date?          // datetime か date
+    public var scheduledDate: Date?
+    public var redebitDate: Date?
+    public var mail: MailInput
+}
+```
+
+### 4.2 DD-PAR-01 正規化 `TextNormalizer.normalize(_:)`
+
+次の順に処理する。件名・本文・取り出した値・口座のカード名・引落の内容名のすべてに使う。
+
+| 順 | 処理 | 例 |
+| --- | --- | --- |
+| 1 | HTML らしければ（`<html`、`<body`、`<br`、`<div`、`<td`、`<p` のどれかを大文字小文字を問わず含む）、`<script>`・`<style>` の中身ごと消し、`<br>`・`</p>`・`</div>`・`</tr>`・`</td>`・`</li>`・`</h1>`〜`</h6>` を改行に、その他のタグを空に置き換える。文字参照（`&nbsp;` `&amp;` `&lt;` `&gt;` `&quot;` `&#39;` `&#数字;` `&#x16進;`）を文字に戻す | `<td>100円</td>` → `100円` |
+| 2 | 改行を LF に統一する（CRLF・CR → LF） | |
+| 3 | Unicode NFKC 正規化（`precomposedStringWithCompatibilityMapping`） | `Ｏｌｉｖｅ／クレジット` → `Olive/クレジット`、`ご利用日時：` → `ご利用日時:`、`ﾐﾂｲｽﾐﾄﾓｶｰﾄﾞ` → `ミツイスミトモカード` |
+| 4 | ゼロ幅文字（U+200B〜U+200D、U+FEFF）を消す | |
+| 5 | 各行の前後の空白を除き、行内の連続する空白・タブを 1 つの空白にする | |
+| 6 | 空行が 2 行以上続くところを 1 行にし、全体の前後の空白を除く | |
+
+`TextNormalizer.key(_:)` は比較用で、`normalize` の結果から空白をすべて除き、英字を大文字にする（DC-04）。
+
+### 4.3 DD-PAR-02 差出人アドレスの取り出し
+
+`SenderAddress.extract(_:)`: `<` と `>` に囲まれた部分があればその中身、なければ全体から、`[^\s<>"]+@[^\s<>"]+` に一致する最初の部分を取り、小文字にする。取れなければ全体を小文字にして返す。
+
+例: `三井住友カード <statement@vpass.ne.jp>` → `statement@vpass.ne.jp`、`SMBC_service@dn.smbc.co.jp` → `smbc_service@dn.smbc.co.jp`
+
+### 4.4 DD-TPL-01 テンプレートの形式（SRS IF-02 の詳細）
+
+```json
+{
+  "id": "smbc-card-usage",
+  "version": 1,
+  "issuer": "smbc-card",
+  "priority": 0,
+  "match": {
+    "senders": ["statement@vpass.ne.jp"],
+    "subjectContains": ["ご利用のお知らせ"],
+    "subjectExcludes": [],
+    "bodyContains": []
+  },
+  "action": "record",
+  "record": {
+    "type": "cardSpend",
+    "status": "confirmed",
+    "merchantFields": ["merchant"],
+    "defaultMerchant": null,
+    "merchantPlaceholderPattern": "^(Visa|VISA|Mastercard|JCB)?加盟店$",
+    "amountRequired": true,
+    "defaultCategory": "uncategorized",
+    "categoryRules": [{ "pattern": "...", "category": "transport.train" }],
+    "reconcile": null
+  },
+  "fields": {
+    "cardName": { "regex": "...", "group": 1, "required": false },
+    "datetime": { "regex": "...", "formats": ["yyyy/M/d H:mm"], "required": true },
+    "merchant": { "regex": "...", "group": 1, "dotAll": true, "joinLines": true },
+    "amount":   { "regex": "...", "group": 2, "dotAll": true, "required": true }
+  }
+}
+```
+
+| キー | 型 | 必須 | 意味 |
+| --- | --- | --- | --- |
+| `id` | 文字列 | ○ | テンプレート ID。取引・取込ログに残る |
+| `version` | 整数 | ○ | 同じ ID が複数あれば大きい方を使う（EXT の配信に備える） |
+| `issuer` | 文字列 | ○ | 発信元キー（DD-TPL-02）。存在しないキーは読込エラー |
+| `priority` | 整数 | — | 既定 0。同じ差出人で複数一致するとき大きい方を先に試す |
+| `match.senders` | 文字列の配列 | ○ | 差出人アドレス（小文字で比較） |
+| `match.subjectContains` | 文字列の配列 | — | 正規化した件名が**どれか**を含む。空なら条件なし |
+| `match.subjectExcludes` | 文字列の配列 | — | どれかを含めば一致しない |
+| `match.bodyContains` | 文字列の配列 | — | 正規化した本文が**すべて**を含む |
+| `action` | `record` / `ignore` | ○ | `ignore` は取引を作らない（FR-IMP-20） |
+| `record.type` | `cardSpend` / `deposit` / `withdrawal` / `debit` / `debitFailed` | ○（record） | `debit` は口座引落（BR-03 でカード代金かその他に分ける）、`debitFailed` は未済通知 |
+| `record.status` | `provisional` / `confirmed` | — | 既定 `confirmed`。`debit` では無視して `scheduled` |
+| `record.merchantFields` | 文字列の配列 | — | 店名にする項目を順に試す。既定 `["merchant"]` |
+| `record.defaultMerchant` | 文字列 | — | 店名が取れないときの値。これもなければ空で「要入力」 |
+| `record.merchantPlaceholderPattern` | 正規表現 | — | 店名がこれに一致したら空にして「要入力」（FR-IMP-09） |
+| `record.amountRequired` | 真偽 | — | 既定 true。false で金額が取れなければ 0 円・金額要入力（FR-IMP-19） |
+| `record.defaultCategory` | カテゴリ key | — | 既定は支出なら `uncategorized`、入金なら `income.other` |
+| `record.categoryRules` | 配列 | — | 店名が `pattern` に一致したら `category` を付ける。上から最初の一致（FR-IMP-10） |
+| `record.reconcile` | オブジェクト | — | `replaces`（仮の取引のテンプレート ID）、`dateWindowDays`、`amountTolerance`（BR-05） |
+| `fields.<名前>` | オブジェクト | — | 項目の抽出規則（表 4.5） |
+
+項目の名前は次のものを使う: `amount`、`datetime`、`date`、`merchant`、`description`（引落・出金の内容）、`cardName`、`scheduledDate`、`redebitDate`。これ以外の名前も書けるが、取引生成では使わない（取込ログに残すだけ）。
+
+### 4.5 DD-PAR-04 項目の抽出 `FieldExtractor`
+
+| キー | 既定 | 意味 |
+| --- | --- | --- |
+| `regex` | — | 正規化済み本文に当てる正規表現。複数行モード（`^`・`$` が行ごと）は常に有効 |
+| `group` | 1 | 取り出すキャプチャ番号 |
+| `dotAll` | false | `.` が改行にも一致する |
+| `joinLines` | false | 取り出した値の改行を消して 1 行にする（HTML の折り返し対策） |
+| `formats` | — | 日付書式の候補（DD-PAR-05） |
+| `required` | false | 取れなければ `failed(missingField)` |
+| `source` | `body` | `subject` にすると件名に当てる |
+
+取り出した値は前後の空白を除く。空文字は「取れなかった」とみなす。正規表現はカタログの読込時に 1 回だけコンパイルし（SAD NFR-03）、コンパイルできないテンプレートは読込エラーにする。
+
+### 4.6 DD-PAR-05 値の変換
+
+**金額 `AmountParser.parse(_:)`**: `,` と空白を除き、先頭の `-` または `▲` を負号として整数にする。`円` が残っていれば除く。整数にならなければ `nil`。例: `"1,280"` → 1280、`"▲500"` → -500。
+
+**日時 `DateParser.parse(_:formats:receivedAt:)`**:
+
+1. 空白を 1 つにまとめ、`formats` を順に試す（`DateFormatter`、`en_US_POSIX`、グレゴリオ暦、Asia/Tokyo、`isLenient = false`）。
+2. 書式に年（`y`）がない場合は、年を補う。受信日時の年・前年・翌年の 3 候補のうち、受信日時との差が最も小さいものを選ぶ（12 月に届いた「1/5」は翌年、1 月に届いた「12/28」は前年になる）。
+3. どれでも変換できなければ `nil`。
+4. 秒以下を切り捨てる（DC-02）。
+
+### 4.7 DD-PAR-03 テンプレートの選択
+
+1. 差出人アドレス（DD-PAR-02）を `match.senders` に含むテンプレートを集める。
+2. `priority` の大きい順、同じなら `id` の辞書順に並べる。
+3. 件名・本文の条件をすべて満たす最初の 1 つを選ぶ。
+4. なければ、差出人がいずれかの発信元（DD-TPL-02）の `senders` に含まれるなら `failed(nil, .noTemplateForSubject)`、含まれなければ `notApplicable`。
+
+### 4.8 DD-TPL-02 発信元 `issuers.json`
+
+| キー | 発信元の表示名 | 差出人 | 口座の種類 | 自動作成時の名前 | 引落の内容名（初期値） |
+| --- | --- | --- | --- | --- | --- |
+| `smbc-card` | 三井住友カード（Olive のクレジットモードを含む） | `statement@vpass.ne.jp` | card | 三井住友カード | `ミツイスミトモカード`、`SMBCカード` |
+| `jre-card` | JRE CARD（ビューカード） | `viewcard@mail.viewsnet.jp` | card | JRE CARD | `ビユーカード`、`ビューカード` |
+| `smbc-bank` | 三井住友銀行 | `smbc_service@dn.smbc.co.jp` | bank | 三井住友銀行 | — |
+
+`Issuer` 型は上の列に加えて `guide`（取込設定の画面に出す説明文）を持つ。取込設定の差出人一覧（FR-IMP-15）はこのファイルから作る。
+
+### 4.9 DD-TPL-03 テンプレートカタログ `TemplateCatalog`
+
+- `TemplateCatalog.load(from: TemplateSource) -> Result<TemplateCatalog, CatalogError>`
+- 読み込み時に検証する: JSON の形、`issuer` の存在、正規表現のコンパイル、`record.type` に必要な項目の定義（表 4.10）、`reconcile.replaces` の存在、`defaultCategory`・`categoryRules[].category` が `DefaultCategories` の `key` にあること。1 つでも誤りがあれば、どのファイルのどこが誤りかを `CatalogError` で返す。
+- 同じ `id` が複数あれば `version` の大きい方を残す。
+- アプリは起動時に 1 回だけ読み、取込のたびには読まない。
+
+### 4.9.1 DD-TPL-04 同梱テンプレートの提供 `BundledTemplateSource`
+
+`TemplateSource` の実装。KakeiboCore の `Bundle.module` から `Templates/*.json`（`issuers.json` を除く）をファイル名の順に、`Templates/issuers.json` を発信元として返す。アプリと単体試験で同じファイルを使う（SAD 7.1 節）。
+
+### 4.10 種別ごとに必要な項目
+
+| `record.type` | 必須の項目 | 任意の項目 |
+| --- | --- | --- |
+| `cardSpend` | `amount`、`datetime` か `date` のどちらか | `merchant`、`cardName` |
+| `deposit` | なし（`amount` は `amountRequired` に従う） | `amount`、`datetime`、`date`、`description` |
+| `withdrawal` | `amount` | `datetime`、`date`、`description` |
+| `debit` | `scheduledDate`、`amount`、`description` | |
+| `debitFailed` | `date`、`amount`、`description`、`redebitDate` | |
+
+ここで「必須」は、テンプレートの `fields` で `required: true` を付けなくても必須として扱う。日時がない種別では受信日時で補う（FR-IMP-07）。
+
+### 4.11 DD-TPL-05 同梱するテンプレート
+
+正規表現は正規化（DD-PAR-01）**後**の本文に当てる。「確認」の列が「実メール」のものは、作者の実メール（2026-12-14 受信分）で書式を確かめた。
+
+| No. | ファイル | 確認 | 一致条件 | 主な項目と正規表現 |
+| --- | --- | --- | --- | --- |
+| 1 | `smbc-card-usage.json` | 実メール | 差出人 `statement@vpass.ne.jp`、件名に `ご利用のお知らせ` | `cardName`: `([^\n。]+?)についてカードの利用内容`<br/>`datetime`: `ご利用日時:\s*(\d{4}/\d{1,2}/\d{1,2} \d{1,2}:\d{2})`（書式 `yyyy/M/d H:mm`）<br/>`merchant`（group 1）と `amount`（group 2）: `ご利用日時:[^\n]*\n([\s\S]{1,80}?)\s*(-?[\d,]+)円`（`joinLines`） |
+| 2 | `smbc-card-threshold.json` | 実メール | 同じ差出人、件名に `一定金額到達` | `action: ignore`。取込ログ用に `cumulativeAmount`: `([\d,]+)円\s*\n?\((\d{4}/\d{1,2}/\d{1,2})時点\)` を持つ（v1 の FR-REC-03 で使う） |
+| 3 | `smbc-deposit.json` | 実メール | 差出人 `smbc_service@dn.smbc.co.jp`、件名に `振込入金のお知らせ` | `type: deposit`、`amountRequired: false`、`defaultMerchant: 振込入金`、`defaultCategory: income.other`。実メールには金額がないが、将来載ったときのため `amount`: `(?:お?振込金額|ご?入金金額|金額):\s*(-?[\d,]+)円` を持つ |
+| 4 | `jre-card-sokuho.json` | 仮 | 差出人 `viewcard@mail.viewsnet.jp`、件名に `速報` | `status: provisional`、`datetime`: `ご?利用日時:\s*(\d{4}/\d{1,2}/\d{1,2} \d{1,2}:\d{2})`、`amount`: `ご?利用金額:\s*(-?[\d,]+)円`、`cardName`: `カード名称?:\s*([^\n]+)`、`defaultMerchant: JRE CARD（速報）` |
+| 5 | `jre-card-kakuho.json` | 仮 | 同じ差出人、件名に `確報` | `date`: `ご?利用日:\s*(\d{4}/\d{1,2}/\d{1,2})`、`amount`: 同上、`merchant`: `(?:ご?利用先|加盟店名?):\s*([^\n]+)`、`reconcile: { replaces: jre-card-sokuho, dateWindowDays: 3, amountTolerance: 0.1 }` |
+| 6 | `smbc-debit-notice.json` | 仮 | 差出人 `smbc_service@dn.smbc.co.jp`、件名に `引落`、件名に `未済`・`残高不足` を含まない | `type: debit`、`scheduledDate`: `お?引落(?:予定)?日:\s*(\d{4}年\d{1,2}月\d{1,2}日|\d{4}/\d{1,2}/\d{1,2})`（書式 `yyyy年M月d日`、`yyyy/M/d`）、`amount`: `お?引落(?:予定)?金額:\s*(-?[\d,]+)円`、`description`: `(?:お?引落内容|内容):\s*([^\n]+)` |
+| 7 | `smbc-debit-failed.json` | 仮 | 同じ差出人、件名に `未済` か `残高不足`、`priority: 10` | `type: debitFailed`、`date`、`amount`、`description` は No.6 と同様、`redebitDate`: `再引落(?:予定)?日:\s*(\d{4}年\d{1,2}月\d{1,2}日|\d{4}/\d{1,2}/\d{1,2})` |
+| 8 | `smbc-withdrawal.json` | 仮 | 同じ差出人、件名に `出金` | `type: withdrawal`、`amount`: `(?:お?出金金額|お?取引金額|金額):\s*(-?[\d,]+)円`、`description`: `(?:お?取引内容|内容):\s*([^\n]+)`、`merchantFields: [description]`、`defaultMerchant: 出金` |
+| 9 | `smbc-transfer-accepted.json` | 仮 | 同じ差出人、件名に `受付完了` | `type: withdrawal`、`amount`: `(?:お?振込金額|お?送金金額|お?取引金額|金額):\s*(-?[\d,]+)円`（必須。TBD-04）、`description` は No.8 と同様、`defaultMerchant: 振込` |
+
+No.1 の店名と金額をまとめて取る正規表現は、実メールで店名が「モバイルＰＡＳＭＯチャージ（買」「物）」の 2 行に折り返されていたことへの対策。`[\s\S]{1,80}?` は最短一致なので、店名の直後の金額で止まる。
+
+---
+
+## 5. 重複判定（DD-HSH）
+
+| DD | 内容 |
+| --- | --- |
+| DD-HSH-01 | `SHA256.hash(_ data: [UInt8]) -> [UInt8]`、`hexDigest(_:) -> String`（小文字 16 進）。FIPS 180-4 のとおりに実装する（SAD AD-12） |
+| DD-HSH-02 | `MailHasher.hash(_ mail: MailInput) -> String` = SHA-256（UTF-8 の「差出人アドレス（DD-PAR-02）」＋ LF ＋「受信日時の ISO 8601（UTC、秒まで）」＋ LF ＋「本文（正規化しない）」） |
+
+---
+
+## 6. 取引の生成（DD-BLD）
+
+### 6.1 DD-BLD-01 `TransactionBuilder.build(_:context:) -> BuildPlan`
+
+入力は `ParsedMail` と `BuildContext`（口座一覧、カテゴリ一覧、`Clock`、新しい ID を作る関数）。出力は次のどれか。
+
+```swift
+public enum BuildPlan: Equatable, Sendable {
+    case insert(Transaction, accountChanges: [Account])
+    case reconcileProvisional(Transaction, spec: ReconcileSpec, accountChanges: [Account])
+    case markDebitFailed(FailedDebitSpec, accountChanges: [Account])
+}
+```
+
+| 項目 | 決め方 |
+| --- | --- |
+| `type` | `cardSpend` → `cardSpend`、`deposit` → `deposit`、`withdrawal` → `withdrawal`、`debit` → DD-BLD-03 で `cardPayment` か `otherDebit` |
+| `status` | `debit` は `scheduled`、それ以外はテンプレートの `status` |
+| `accountId` | DD-BLD-02 |
+| `transferAccountId` | `cardPayment` のときだけ、DD-BLD-03 で一致したカード |
+| `amount`・`amountNeedsInput` | 金額が取れれば その値・false。取れず `amountRequired == false` なら 0・true（BR-15） |
+| `merchant`・`merchantNeedsInput` | `merchantFields` を順に試し、最初に取れた値。なければ `defaultMerchant`。値が `merchantPlaceholderPattern` に一致したら空にする。最終的に空なら `merchantNeedsInput = true` |
+| `debitLabel` | `debit` のとき `description` の値 |
+| `occurredAt` | `debit` は `scheduledDate`、それ以外は `datetime` → `date` → 受信日時の順 |
+| `effectiveAt` | DD-BLD-04 |
+| `categoryId` | DD-BLD-05 |
+| `rawMailId`・`templateId` | 取込ログの ID とテンプレート ID |
+| `createdAt`・`updatedAt` | `clock.now` |
+
+### 6.2 DD-BLD-02 口座の特定 `AccountResolver`（FR-IMP-22）
+
+```mermaid
+flowchart TD
+    A["発信元キーが同じで<br/>アーカイブされていない口座"] --> B{"本文に<br/>カード名がある？"}
+    B -- はい --> C{"mailAliases に<br/>一致する口座がある？"}
+    C -- はい --> USE["その口座を使う"]
+    C -- いいえ --> D{"mailAliases が空の<br/>口座がある？"}
+    D -- はい --> ADOPT["sortOrder 最小のものに<br/>カード名を足して使う<br/>（口座の更新）"]
+    D -- いいえ --> NEW
+    B -- いいえ --> E{"候補がある？"}
+    E -- はい --> FIRST["sortOrder 最小のものを使う"]
+    E -- いいえ --> NEW["口座を新規作成<br/>名前 = カード名 か 発信元の既定名<br/>種類・引落の内容名 = 発信元の初期値"]
+```
+
+新規作成・更新した口座は `accountChanges` に入れ、取引と同じ保存単位で保存する。
+
+### 6.3 DD-BLD-03 口座引落の振り分け `DebitClassifier`（BR-03）
+
+`classify(description:cards:) -> UUID?`: `TextNormalizer.key(description)` が、いずれかのカード（`kind == card`、アーカイブを除く）の `debitLabels` の `key` を**含む**とき、そのカードの ID を返す。複数のカードに一致したら、一致した内容名の長いもの → `sortOrder` の小さいものを選ぶ。どれにも一致しなければ `nil`（その他の引落）。
+
+### 6.4 DD-BLD-04 反映日時（BR-13）
+
+| 場面 | `effectiveAt` |
+| --- | --- |
+| 取込の `cardSpend`・`deposit`・`withdrawal` | 受信日時 |
+| 取込の口座引落 | `scheduledDate` の 0:00（`Clock.calendar`） |
+| 速報と照合した確報 | 速報の `effectiveAt` を引き継ぐ（DD-REC-01） |
+| 手入力（DD-UPD-01） | 日付が今日なら `clock.now`、それ以外はその日の 12:00 |
+
+### 6.5 DD-BLD-05 カテゴリ
+
+1. 店名が `categoryRules` のどれかの `pattern` に一致したら、その `category`（key）のカテゴリ。
+2. なければ `defaultCategory`。
+3. それもなければ、支出なら `uncategorized`、入金なら `income.other`。
+4. `cardPayment` は家計簿に計上しないので、カテゴリ `cardPayment` 用の `cash.cardpayment` を付ける（表示用）。
+
+---
+
+## 7. 照合（DD-REC）
+
+### 7.1 DD-REC-01 速報と確報 `ProvisionalMatcher.match(confirmed:candidates:spec:calendar:) -> UUID?`（BR-05）
+
+候補の条件（すべて満たす）:
+
+- `type == cardSpend`、`status == provisional`、`templateId == spec.replaces`
+- `accountId` が確報と同じ
+- 利用日（`occurredAt` の日付）の差の絶対値 ≤ `spec.dateWindowDays`
+- 金額の差の絶対値 ≤ `速報の金額 × spec.amountTolerance`（境界を含む。小数は切り捨てずに比べる）
+
+並べ替え: 金額の差（小さい順）→ 日付の差（小さい順）→ `occurredAt`（古い順）→ `id`（文字列の昇順）。先頭を返す。候補がなければ `nil`。
+
+照合できたら、速報の取引の `amount`・`occurredAt`・`merchant`（確報で取れた場合のみ）・`merchantNeedsInput`・`templateId`・`rawMailId`・`updatedAt` を確報の値で上書きし、`status = confirmed` にする。`id`・`effectiveAt`・`categoryId`・`tagIds`・`memo`・`excluded` は残す。
+
+取込ユースケースは、候補を `TransactionQuery(occurredFrom: 利用日 − 窓日数, occurredTo: 利用日 + 窓日数 + 1 日, accountIds: [カード], types: [cardSpend], statuses: [provisional], templateIds: [replaces])` で読む（SAD 7.4 節）。
+
+### 7.2 DD-REC-02 未済通知 `FailedDebitMatcher.match(spec:candidates:calendar:) -> UUID?`（BR-09）
+
+候補の条件: `type` が `cardPayment` か `otherDebit`、`accountId` が同じ銀行口座、`amount` が同じ、`occurredAt` の日付が未済通知の引落日と同じ、`debitLabel` の `key` と通知の内容の `key` が一致（どちらかがもう一方を含む）。`status` は問わない。複数あれば `createdAt` の新しいもの。
+
+一致したら `status = failed`、`occurredAt = effectiveAt = 再引落日の 0:00`。一致しなければ、取込ユースケースは取込ログを `failed`（理由「該当する引落がない」）にして未解析トレイへ入れる。
+
+### 7.3 DD-REC-03 内容名の学習 `DebitLabelLearner.learn(label:card:) -> Account?`（BR-06）
+
+`key(label)` がカードの `debitLabels` のどれかの `key` と一致すれば何もしない（`nil`）。しなければ `label`（正規化済み）を末尾に足したカードを返す。
+
+---
+
+## 8. 残高・集計・予算（DD-BAL・DD-CAL）
+
+### 8.1 DD-BAL-01 状態の解決 `StatusResolver`
+
+```swift
+static func effectiveStatus(_ t: Transaction, now: Date) -> TransactionStatus
+// scheduled / failed で now >= effectiveAt なら confirmed、それ以外は status のまま（BR-04, BR-09）
+static func isStaleProvisional(_ t: Transaction, now: Date, staleDays: Int, calendar: Calendar) -> Bool
+// status == provisional かつ occurredAt から staleDays 日以上たった（BR-02 の「未確定」）
+```
+
+### 8.2 DD-BAL-02 推定残高 `BalanceCalculator.estimatedBalance(accountId:anchor:transactions:now:) -> Yen`（BR-07）
+
+```mermaid
+flowchart LR
+    A["基準点<br/>（なければ 0 円・日時なし）"] --> S["合計"]
+    T["反映日時 > 基準日時<br/>かつ 反映日時 ≤ now<br/>かつ 状態（DD-BAL-01）= 確定"] --> P["＋ deposit（accountId = 口座）<br/>＋ transfer（transferAccountId = 口座）"]
+    T --> M["− withdrawal / otherDebit / cardPayment（accountId = 口座）<br/>− transfer（accountId = 口座）"]
+    P --> S
+    M --> S
+```
+
+`excluded`（計算対象外）は残高に含める（FR-TRX-03）。`amountNeedsInput` の取引は金額 0 なので自然に影響しない（BR-15）。
+
+### 8.3 DD-BAL-03 カードの未払い額 `BalanceCalculator.cardUnpaid(cardId:anchor:transactions:now:) -> Yen`（BR-11）
+
+基準額 ＋ Σ（`cardSpend`、`accountId = カード`、状態が仮か確定、反映日時 > 基準日時）− Σ（`cardPayment`、`transferAccountId = カード`、状態（DD-BAL-01）が確定、反映日時 > 基準日時 かつ ≤ now）。
+
+### 8.4 DD-BAL-04 次の引落予定 `BalanceCalculator.nextDebit(cardId:transactions:now:) -> Transaction?`（FR-BAL-09）
+
+`cardPayment`、`transferAccountId = カード`、状態（DD-BAL-01）が予定か未済のもののうち、`effectiveAt` が最も早いもの。
+
+### 8.5 DD-CAL-01 月の集計 `LedgerCalculator.monthSummary(month:transactions:categories:now:calendar:) -> MonthSummary`（BR-10）
+
+- 対象: `occurredAt` がその月にあり、`excluded == false`、状態（DD-BAL-01 で `now` 時点）が仮か確定。
+- 支出: `type` が `cardSpend`・`otherDebit`・`withdrawal`。収入: `deposit`。
+- 内訳: 支出を大項目（カテゴリの親。親がなければ自分。カテゴリなしは `uncategorized`）ごとに合計し、金額の大きい順。割合は合計に対する比（合計 0 なら 0）。
+- 戻り値: `expense`、`income`、`balance = income − expense`、`breakdown: [(categoryId, amount, ratio)]`。
+
+### 8.6 DD-CAL-02 前月比 `LedgerCalculator.compare(current:previous:) -> Yen`
+
+`current.expense − previous.expense`（FR-SUM-02）。
+
+### 8.7 DD-CAL-03 予算の状況 `BudgetCalculator.statuses(month:budgets:summary:) -> [BudgetStatus]`
+
+1. 予算を対象（全体、または大項目カテゴリ）ごとにまとめ、`month == 対象月` のものがあればそれ、なければ `month == nil` のものを使う（FR-BUD-02）。
+2. 使った額: 全体は `summary.expense`、カテゴリはその大項目の支出。
+3. 消化率 = 使った額 ÷ 予算額（予算額 0 以下なら 0）。
+
+### 8.8 DD-CAL-04 1 日あたりの使える額（FR-BUD-04）
+
+`dailyAllowance(budget:spent:month:now:calendar:) -> Yen?`: 対象月が今月でなければ `nil`。残り日数 = 月の日数 − 今日の日 + 1。`max(0, 予算 − 使った額) / 残り日数` の整数除算（切り捨て）。
+
+### 8.9 DD-CAL-05 予算通知の判定 `BudgetAlertEvaluator.evaluate(statuses:logs:month:) -> (notices, newLogs)`（FR-BUD-05）
+
+閾値 80・100 のうち、消化率 × 100 ≥ 閾値で、`(budgetId, month, 閾値)` のログがないものを「新たに達した」とする。新たに達した閾値があれば、そのうち**最も大きい閾値だけ**を通知し、新たに達したすべての閾値をログに残す（80 と 100 を同時に超えたら 100 の通知 1 件）。
+
+---
+
+## 9. 取込ユースケース（DD-IMP）
+
+### 9.1 DD-IMP-01 `ImportUseCase.execute(_ mail: MailInput) async -> ImportOutcome`
+
+```mermaid
+flowchart TD
+    S(["開始"]) --> H["hash = MailHasher.hash（DD-HSH-02）"]
+    H --> D{"store.rawMailExists(hash)"}
+    D -- ある --> DUP(["duplicate を返す（何も保存しない）"])
+    D -- ない --> P["outcome = TemplateEngine.parse（DD-PAR-06）"]
+    P -- notApplicable / ignored --> IG["取込ログ（ignored）を commit"] --> RIG(["ignored を返す"])
+    P -- failed --> FL["取込ログ（failed・理由）を commit<br/>notifyUnparsed"] --> RF(["failed を返す"])
+    P -- parsed --> B["plan = TransactionBuilder.build（DD-BLD-01）"]
+    B -- insert --> CS["ChangeSet = 取込ログ（success）＋取引＋口座"]
+    B -- reconcileProvisional --> RC["候補を読み ProvisionalMatcher<br/>一致: 速報を上書き / 不一致: 新規"] --> CS
+    B -- markDebitFailed --> FD["候補を読み FailedDebitMatcher"]
+    FD -- 一致 --> CS
+    FD -- 不一致 --> FL
+    CS --> C{"store.commit"}
+    C -- 失敗 --> FL2["取込ログ（failed・保存エラー）を commit<br/>notifyUnparsed"] --> RF
+    C -- 成功 --> N["notifyRecorded（DD-NTC-01）"]
+    N --> BG{"支出の取引？"}
+    BG -- はい --> BA["予算通知の判定（DD-CAL-05）<br/>ログを commit・notifyBudget"] --> OK
+    BG -- いいえ --> OK(["recorded を返す"])
+```
+
+- 取込ログの `body` はそのまま保存する（保持日数を過ぎたら DD-MNT-01 が消す）。
+- 予算通知の処理で失敗しても、取込の結果は `recorded` のままにする（取引はすでに保存済み）。
+- 例外は外に出さない（SAD AD-09）。
+
+### 9.2 DD-IMP-02 直列化 `ImportService`
+
+`actor ImportService` が `ImportUseCase` を持ち、`importMail(_:)` を 1 件ずつ順番に処理する。アクターは `await` の間に別の呼び出しが割り込めるので、前の処理の `Task` を待ってから次を始める（タスクの連鎖）。これで「重複判定 → 保存」の間に同じメールが割り込むことはない（SAD 8 章）。
+
+### 9.3 DD-IMP-03 結果 `ImportOutcome` と App Intent が返す文字列（IF-01）
+
+| ケース | 文字列の例 |
+| --- | --- |
+| `recorded(summary)` | `記録しました: Olive/クレジット 100円 モバイルPASMOチャージ(買物)` |
+| `recorded`（要入力あり） | `記録しました（金額を入力してください）: 三井住友銀行 振込入金` |
+| `reconciled(summary)` | `確定しました: JRE CARD 980円 ○○` |
+| `debitFailed(summary)` | `引落未済を記録しました: 三井住友銀行 52,000円 ミツイスミトモカード（再引落 1/5）` |
+| `duplicate` | `取込済みのメールです` |
+| `ignored` | `対象外のメールです` |
+| `failed(reason)` | `解析できませんでした。未解析トレイを確認してください` |
+
+金額の表示は `showAmountInNotification` に関係なく文字列に含める（ショートカットの実行結果はユーザーにしか見えないため）。
+
+---
+
+## 10. 取引の更新・通知の文言（DD-UPD・DD-NTC）
+
+### 10.1 DD-UPD-01 `TransactionUpdater`
+
+| 操作 | 内容 | 由来 |
+| --- | --- | --- |
+| `applyNoteInput(transactionId:text:)` | DD-UPD-02 で分けた値を反映する。金額を入れたら `amountNeedsInput = false`、店名を入れたら `merchantNeedsInput = false`。メモは既存のメモがあれば改行して後ろに足す。タグは名前（正規化）で探し、なければ作る | FR-NTF-02, 05, 06, IF-03 |
+| `setCategory(transactionId:categoryId:)` | カテゴリを変える | FR-NTF-03 |
+| `save(_ draft: TransactionDraft)` | 手入力の追加・編集。反映日時は DD-BLD-04 の手入力の規則。編集では `createdAt` を残す | FR-TRX-01, 02 |
+| `delete(transactionId:)` | 取引だけを消す。取込ログは残し、`transactionId` を外す | DR-03 |
+| `convertToTransfer(transactionId:counterAccountId:)` | 入金なら `accountId = 振替元（counter）`、`transferAccountId = 元の口座`。即時出金なら `transferAccountId = 振替先（counter）`。`type = transfer` | FR-TRX-05 |
+| `reclassifyDebit(transactionId:asCardPaymentOf:)` | `otherDebit` を `cardPayment` にし、`transferAccountId = カード`。DD-REC-03 で内容名を学習 | FR-BAL-06, BR-06 |
+| `reclassifyDebitAsOther(transactionId:)` | `cardPayment` を `otherDebit` に戻す（学習した内容名は消さない） | BR-06 |
+| `addAnchor(accountId:amount:)` | 基準点（`at = clock.now`）を足す | FR-BAL-03, BR-08 |
+| `createFromRawMail(rawMailId:draft:)` | 未解析トレイのメールから取引を作り、取込ログを `isResolved = true`・`transactionId` 付きにする | FR-IMP-14 |
+| `discardRawMail(rawMailId:)` | `isResolved = true` にする（ログは残す） | FR-IMP-14 |
+
+どの操作も、変更をまとめた `ChangeSet` を 1 回 `commit` する。
+
+### 10.2 DD-UPD-02 テキスト入力の分解 `NoteInputParser.parse(_:needsAmount:needsMerchant:) -> NoteInput`（IF-03）
+
+1. 文字列を正規化（DD-PAR-01）する。`＃` も `#` になる。
+2. 空白で語に分け、`#` で始まる語（`#` だけの語は除く）をタグにする（`#` を除いた名前、重複は除く）。
+3. `needsAmount` なら、残りの語のうち最初に金額として読める語（`^-?[\d,]+円?$`）を金額にして取り除く。
+4. `needsMerchant` なら、入力（正規化後）が空でない行を 2 行以上持つときは、最初の行のタグ以外の語を空白でつないだもの、1 行だけのときは最初の語を店名にする（空白を含む店名は改行して入れてもらう）。
+5. 残りの語を、行の区切りを保って空白でつないだものをメモにする（空なら `nil`）。
+
+| 入力 | needsAmount | needsMerchant | 結果 |
+| --- | --- | --- | --- |
+| `#週末 まとめ買い` | false | false | タグ [週末]、メモ「まとめ買い」 |
+| `スーパー○○ #週末 まとめ買い` | false | true | 店名「スーパー○○」、タグ [週末]、メモ「まとめ買い」 |
+| `セブン イレブン`（改行）`#おやつ` | false | true | 店名「セブン イレブン」、タグ [おやつ]、メモなし |
+| `250,000円 #給与 12月分` | true | false | 金額 250000、タグ [給与]、メモ「12月分」 |
+
+### 10.3 DD-NTC-01 通知の文言 `NoticeFormatter`
+
+| 通知 | タイトル | 本文 |
+| --- | --- | --- |
+| 記録（金額表示あり） | 口座名（例 `Olive/クレジット`） | `1,280円 セブン-イレブン → 食費/コンビニ` |
+| 記録（金額表示なし） | 口座名 | `セブン-イレブン → 食費/コンビニ` |
+| 記録（店名が要入力） | 口座名 | `1,280円（店名を入力）→ 未分類` |
+| 記録（金額が要入力） | 口座名 | `振込入金がありました。長押しして金額を入力してください` |
+| 速報の確定 | 口座名 | `確定 980円 ○○`（金額表示の設定に従う） |
+| 未解析 | `未解析のメールがあります` | 件名 |
+| 予算 | `予算の80%に達しました`／`予算を超えました` | `食費: 40,000円 / 50,000円`（全体予算は「全体」） |
+
+カテゴリの表示は「大項目/中項目」、大項目だけのときは大項目名。
+
+### 10.4 DD-FMT-01 金額の表示 `YenFormatter.format(_:)`
+
+3 桁ごとに `,` を入れ、末尾に `円`。負の数は先頭に `-`。ロケールに依存しない自前の処理にする（Windows と iOS で結果を揃えるため）。
+
+---
+
+## 11. バックアップと保守（DD-BAK・DD-MNT）
+
+### 11.1 DD-BAK-01 バックアップ JSON（IF-04）
+
+```json
+{
+  "formatVersion": 1,
+  "exportedAt": "2026-12-15T09:00:00Z",
+  "accounts": [], "categories": [], "tags": [], "transactions": [],
+  "budgets": [], "budgetAlertLogs": [], "balanceAnchors": [], "rawMails": []
+}
+```
+
+- `BackupCodec.encode(_ snapshot: BackupSnapshot) -> Data`: `JSONEncoder`、日付は ISO 8601（秒まで。DC-02 により欠けない）、キーは辞書順、整形あり。
+- `BackupCodec.decode(_ data: Data) -> Result<BackupSnapshot, BackupError>`: `formatVersion` がこのアプリの対応する版（1）より大きければ `unsupportedVersion`。形が壊れていれば `corrupted`。
+- 読み込みは `LedgerStore.replaceAll` で全件を置き換える（TBD-10）。
+
+### 11.2 DD-BAK-02 取引 CSV（IF-05）
+
+- 先頭に UTF-8 の BOM、改行は CRLF。
+- 見出し: `日付,金額,種別,状態,口座,振替先,店名,大項目,中項目,タグ,メモ,計算対象外`
+- 日付 `yyyy/MM/dd`、金額は数字のみ、種別・状態は日本語（カード支出、カード代金、その他の引落、出金、入金、振替／仮、確定、予定、未済。状態は DD-BAL-01 で解決したもの）、タグは `;` 区切り、計算対象外は `1` か空。
+- `,`・`"`・改行を含む値は `"` で囲み、`"` は `""` にする。
+- 並びは `occurredAt` の古い順。
+
+### 11.3 DD-MNT-01 保守 `MaintenanceUseCase`
+
+| 処理 | 内容 | いつ |
+| --- | --- | --- |
+| `purgeRawBodies()` | `rawMailRetentionDays > 0` のとき、`receivedAt < now − 日数` で `body != nil` の取込ログの `body` を `nil` にする（DR-04） | アプリが前面に来たとき |
+| `rescheduleBackupReminder(lastExportAt:firstLaunchAt:)` | 有効なら `(lastExportAt ?? firstLaunchAt) + 30 日` に予約（過去ならその 1 時間後）、無効なら取消（FR-BAK-04） | 起動時、書き出し後、設定の変更時 |
+
+取込の中では保守をしない（SAD RSK-02）。
+
+---
+
+## 12. アプリ側（App ターゲット）
+
+### 12.1 DD-APP-01 起動と組み立て
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant iOS
+    participant App as KakeiboApp
+    participant Env as AppEnvironment
+    participant DB as ModelContainer
+    participant NS as NotificationResponder
+
+    iOS->>App: 起動（前面 / インテント / 通知の応答）
+    App->>Env: AppEnvironment.shared（初回だけ組み立て）
+    Env->>DB: App Group のストアを開く・保護レベルを設定
+    Env->>Env: 初期データの投入（DD-DAT-03）
+    Env->>Env: TemplateCatalog を読む（DD-TPL-03）
+    App->>NS: UNUserNotificationCenter.delegate を設定
+    App->>App: 通知カテゴリを登録（DD-NTF-01）
+    Note over App: 前面のときだけ MaintenanceUseCase を実行
+```
+
+`AppEnvironment` は 1 プロセスに 1 つ（`static let shared`）。`ModelContainer`、`SwiftDataLedgerStore`、`ImportService`、`TransactionUpdater`、`TemplateCatalog`、`UserNotificationNotifier`、`AppSettings`、`SystemClock` を持つ。テンプレートの読込に失敗したら、取込は常に `failed` を返し、画面に警告を出す（出荷前の試験で見つかる誤りのため）。
+
+### 12.2 DD-APP-02 プロジェクト設定（`App/project.yml`）
+
+| 項目 | 値 |
+| --- | --- |
+| ターゲット | `Kakeibo`（application、iOS 17.0）、`KakeiboIntegrationTests`（unit-test、ホストは Kakeibo） |
+| バンドル ID | `io.github.babibuuuu.kakeibo`（仮。TestFlight 配布時に確定） |
+| App Group | `group.io.github.babibuuuu.kakeibo` |
+| 依存 | ローカルパッケージ `../KakeiboCore` |
+| データ保護の entitlement | `NSFileProtectionCompleteUntilFirstUserAuthentication` |
+| 表示名 | `Kakeibo`（TBD-12） |
+
+App Group のコンテナが取れない環境（署名なしのシミュレーターなど）では、アプリの Application Support に置く。
+
+### 12.3 DD-DAT-01 SwiftData のモデル（スキーマ版 1）
+
+| `@Model` | 対応するドメイン型 | 備考 |
+| --- | --- | --- |
+| `AccountEntity` | `Account` | 配列（`mailAliases`、`debitLabels`）は `[String]` のまま保存 |
+| `TransactionEntity` | `Transaction` | `type`・`status` は `rawValue` の文字列で保存（述語で絞り込むため）。`tagIds` は `[UUID]` |
+| `CategoryEntity` | `Category` | |
+| `TagEntity` | `Tag` | |
+| `BudgetEntity` | `Budget` | `month` は `"2026-12"` か `nil` |
+| `BudgetAlertLogEntity` | `BudgetAlertLog` | |
+| `BalanceAnchorEntity` | `BalanceAnchor` | |
+| `RawMailEntity` | `RawMail` | `hash` で検索する |
+
+関連（`@Relationship`）は使わず、ID で参照する（ドメイン型との変換を単純にするため）。各エンティティの `id` に `@Attribute(.unique)` を付ける。スキーマは `KakeiboSchemaV1: VersionedSchema` とし、`KakeiboMigrationPlan` の段階は空から始める（DR-06）。
+
+### 12.4 DD-DAT-02 `SwiftDataLedgerStore`
+
+- `@ModelActor actor`。`LedgerStore` を実装する。
+- `transactions(_ q:)`: `occurredFrom/To` か `effectiveAfter` があれば `#Predicate` で日付の範囲を絞り、残りの条件はメモリ上で絞る。
+- `commit(_:)`: 変更を `ModelContext` に反映し、`save()` を 1 回呼ぶ。失敗したら `rollback()` して例外を投げる（AD-08）。
+- `replaceAll(_:)`: 全エンティティを消してから入れ直し、`save()` を 1 回呼ぶ。
+- 画面は同じ `ModelContainer` の `mainContext` から `@Query` で読む。
+
+### 12.5 DD-DAT-03 初期データ
+
+初回起動時（カテゴリが 0 件のとき）に `DefaultCategories.all` を入れる。口座は入れない（取込時に自動作成する。FR-IMP-22）。
+
+### 12.6 DD-INT-01 `ImportMailIntent`（IF-01）
+
+```swift
+struct ImportMailIntent: AppIntent {
+    static let title: LocalizedStringResource = "利用通知を取り込む"
+    static let openAppWhenRun = false
+    @Parameter(title: "本文") var body: String
+    @Parameter(title: "件名") var subject: String
+    @Parameter(title: "差出人") var sender: String
+    @Parameter(title: "受信日時") var receivedAt: Date
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let outcome = await AppEnvironment.shared.importService.importMail(
+            MailInput(body: body, subject: subject, sender: sender, receivedAt: receivedAt))
+        return .result(value: outcome.message)
+    }
+}
+```
+
+`perform` は KakeiboCore の失敗を例外にしない（AD-09）。`AppShortcutsProvider` にも登録し、ショートカットのアクション一覧で見つけやすくする。
+
+### 12.7 DD-NTF-01 `UserNotificationNotifier`
+
+| 項目 | 値 |
+| --- | --- |
+| 通知カテゴリ | `kakeibo.recorded`（アクション: タグ・メモ追加、カテゴリ変更）、`kakeibo.unparsed`、`kakeibo.budget`、`kakeibo.backup` |
+| アクション | `kakeibo.action.note`: `UNTextInputNotificationAction`（タイトル「タグ・メモ追加」、ボタン「保存」、入力欄「#タグ メモ（金額・店名も入力できます）」、オプションなし = アプリを前面に出さない）。`kakeibo.action.category`: `UNNotificationAction`（タイトル「カテゴリ変更」、`.foreground`） |
+| 通知 ID | 記録 `tx-<取引ID>`、未解析 `raw-<取込ログID>`、予算 `budget-<予算ID>-<月>-<閾値>`、バックアップ `backup-reminder` |
+| `userInfo` | `transactionId` または `rawMailId` |
+| 許可 | 初回起動時に `.alert`・`.sound`・`.badge` を求める |
+
+### 12.8 DD-NTF-02 `NotificationResponder`（`UNUserNotificationCenterDelegate`）
+
+| 応答 | 処理 |
+| --- | --- |
+| `kakeibo.action.note` | `TransactionUpdater.applyNoteInput`。取引の `needsAmount`・`needsMerchant` を読んでから渡す。終わったら完了ハンドラを呼ぶ |
+| `kakeibo.action.category` | `AppRouter.shared.route = .categoryPicker(transactionId)` |
+| 通知そのものをタップ | 記録 → `.transaction(id)`、未解析 → `.inbox`、予算 → `.budget`、バックアップ → `.backup` |
+| 前面で受信 | バナーと音で表示する |
+
+### 12.9 DD-SET-01 `AppSettings`
+
+App Group の `UserDefaults` に置く。キー: `showAmountInNotification`、`rawMailRetentionDays`、`backupReminderEnabled`、`lastBackupExportAt`、`firstLaunchAt`。`CoreSettings` に変換して KakeiboCore に渡す。
+
+### 12.10 DD-UI 画面
+
+| DD | 画面（SRS UI） | 主な表示と操作 | 使う計算 |
+| --- | --- | --- | --- |
+| DD-UI-01 | `RootTabView` | 5 タブ（ホーム・家計簿・予算・口座・その他）。`AppRouter` の `route` でシートや画面を開く | — |
+| DD-UI-02 | `HomeView`（UI-01） | 今月の支出、全体予算の残り、推定残高の合計、最近の取引 5 件、未解析・要入力の件数バッジ（タップで一覧） | DD-CAL-01, 03, DD-BAL-02 |
+| DD-UI-03 | `LedgerView`（UI-02） | 月の切替、支出・収入・前月比、円グラフ（Swift Charts の `SectorMark`）、日付ごとの取引一覧、＋ボタンで手入力 | DD-CAL-01, 02 |
+| DD-UI-04 | `BudgetView`（UI-03） | 全体と大項目の予算、消化率のバー、1 日あたりの額、予算の編集（毎月 / この月だけ） | DD-CAL-03, 04 |
+| DD-UI-05 | `AccountsView`（UI-04） | 銀行口座（推定残高・最終補正日・補正ボタン）、カード（未払い額・次の引落予定・未確定の速報）、口座・カードの編集（引落の内容名・メール上のカード名） | DD-BAL-01〜04 |
+| DD-UI-06 | `TransactionEditView`（UI-06） | 日付・金額・店名・カテゴリ（大→中）・タグ・メモ・口座・種別・計算対象外、元メールの表示、削除。種別の変更（振替、カード代金 ⇔ その他の引落） | DD-UPD-01 |
+| DD-UI-07 | `InboxView`（UI-07） | 未処理の失敗ログの一覧、本文の表示、「取引にする」（DD-UI-06 を下書き付きで開く）・「破棄」 | DD-UPD-01 |
+| DD-UI-08 | `MoreView`（UI-05） | 取込設定（発信元ごとの差出人とコピー、ショートカットを開く、サンプルで試す）、カテゴリとタグ、通知設定、バックアップ（JSON 書き出し・読み込み、CSV 書き出し）、元メールの保持日数 | DD-TPL-02, DD-BAK-01, 02 |
+| DD-UI-09 | `CategoryPickerView` | 大項目 → 中項目の 2 段で選ぶ。通知の「カテゴリ変更」からも開く | DD-UPD-01 |
+
+**サンプルで試す（FR-IMP-17）**: 同梱のサンプル（`Resources/Samples/*.txt`、架空の値）を、メモリ上の `LedgerStore` を使う別の `ImportUseCase` に通し、結果（選ばれたテンプレート、取り出した項目、作られる取引）を表示する。実データには保存しない。
+
+すべての画面で、文字はシステムの文字スタイル、色はシステムの色を使い、金額には VoiceOver 用に「1280円」のように読める `accessibilityLabel` を付ける（NFR-06）。
+
+### 12.11 DD-CI-01 CI
+
+| ファイル | ジョブ | 内容 |
+| --- | --- | --- |
+| `.github/workflows/ci.yml` | `unit-tests` | macOS ランナーで `swift test --package-path KakeiboCore --enable-code-coverage` |
+| 同上 | `integration-tests` | `brew install xcodegen` → `xcodegen --spec App/project.yml` → `xcodebuild test -scheme Kakeibo -destination 'platform=iOS Simulator,name=<既定の iPhone>' CODE_SIGNING_ALLOWED=NO` |
+| `.github/workflows/testflight.yml` | `deploy`（手動実行） | `xcodebuild archive` → `-exportArchive`。署名とアップロードは App Store Connect API キー（Secrets）を使う。Apple Developer Program の登録後に有効にする |
+
+---
+
+## 13. トレーサビリティ（DD ↔ SAD・SRS・ソース）
+
+| DD | コンポーネント | 主な要求 | ソース（予定） |
+| --- | --- | --- | --- |
+| DD-DOM-01〜09 | 共通 | DR-01, DR-02, BR-01, BR-02 | `KakeiboCore/Sources/KakeiboCore/Domain/*.swift` |
+| DD-PRT-01〜04 | 共通 | NFR-05, NFR-13 | `Ports/*.swift` |
+| DD-PAR-01 | C-04 | FR-IMP-21 | `Templates/TextNormalizer.swift` |
+| DD-PAR-02 | C-04 | FR-IMP-05 | `Templates/SenderAddress.swift` |
+| DD-PAR-03 | C-04 | FR-IMP-05, FR-IMP-20 | `Templates/TemplateEngine.swift` |
+| DD-PAR-04 | C-04 | FR-IMP-06, FR-IMP-07, FR-IMP-11 | `Templates/FieldExtractor.swift` |
+| DD-PAR-05 | C-04 | FR-IMP-06, BR-14 | `Templates/ValueParsers.swift` |
+| DD-PAR-06 | C-04 | FR-IMP-05〜07 | `Templates/TemplateEngine.swift` |
+| DD-TPL-01, 02 | C-05 | FR-TPL-01, FR-IMP-15 | `Templates/MailTemplate.swift`、`Templates/Issuer.swift` |
+| DD-TPL-03, 04 | C-05 | FR-TPL-01, FR-TPL-02, NFR-11 | `Templates/TemplateCatalog.swift` |
+| DD-TPL-05 | C-05 | FR-IMP-08〜10, FR-IMP-19, FR-IMP-20 | `Resources/Templates/*.json` |
+| DD-HSH-01, 02 | C-14 | FR-IMP-04 | `Import/SHA256.swift`、`Import/MailHasher.swift` |
+| DD-BLD-01〜05 | C-06 | FR-IMP-06, 09, 10, 19, 22, FR-BAL-05, BR-03, BR-13, BR-15, FR-CAT-02 | `Import/TransactionBuilder.swift`、`Import/AccountResolver.swift`、`Import/DebitClassifier.swift` |
+| DD-REC-01 | C-07 | FR-IMP-12, BR-05 | `Reconcile/ProvisionalMatcher.swift` |
+| DD-REC-02 | C-07 | FR-BAL-08, BR-09 | `Reconcile/FailedDebitMatcher.swift` |
+| DD-REC-03 | C-07 | FR-BAL-06, BR-06 | `Reconcile/DebitLabelLearner.swift` |
+| DD-BAL-01 | C-09 | FR-BAL-07, FR-IMP-13, BR-02, BR-04 | `Ledger/StatusResolver.swift` |
+| DD-BAL-02〜04 | C-09 | FR-BAL-02, 04, 09, 10, BR-07, BR-11 | `Ledger/BalanceCalculator.swift` |
+| DD-CAL-01, 02 | C-08 | FR-SUM-01, 02, 04, FR-TRX-03, BR-10 | `Ledger/LedgerCalculator.swift` |
+| DD-CAL-03〜05 | C-08 | FR-BUD-01〜05 | `Ledger/BudgetCalculator.swift` |
+| DD-IMP-01〜03 | C-03 | FR-IMP-01〜07, 12, 18, FR-NTF-01, FR-BUD-05, NFR-05 | `Import/ImportUseCase.swift`、`Import/ImportService.swift` |
+| DD-UPD-01, 02 | C-20 | FR-NTF-02, 03, 05, 06, FR-TRX-01〜05, FR-BAL-03, 06, FR-IMP-14, DR-03, IF-03 | `UseCases/TransactionUpdater.swift`、`UseCases/NoteInputParser.swift` |
+| DD-NTC-01, DD-FMT-01 | C-11（文言）, C-01 | FR-NTF-01, 04, 06, FR-BUD-05 | `UseCases/NoticeFormatter.swift`、`Domain/YenFormatter.swift` |
+| DD-BAK-01, 02 | C-13 | FR-BAK-01〜03, IF-04, IF-05 | `Backup/BackupCodec.swift`、`Backup/CSVExporter.swift` |
+| DD-MNT-01 | C-16 | DR-04, FR-BAK-04 | `UseCases/MaintenanceUseCase.swift` |
+| DD-APP-01, 02 | C-16, C-12 | NFR-02, NFR-09, NFR-12 | `App/Kakeibo/App/*.swift`、`App/project.yml` |
+| DD-DAT-01〜03 | C-12 | DR-01, DR-05, DR-06, FR-CAT-01 | `App/Kakeibo/Persistence/*.swift` |
+| DD-INT-01 | C-02 | FR-IMP-01, 02, IF-01 | `App/Kakeibo/Intents/ImportMailIntent.swift` |
+| DD-NTF-01, 02 | C-11 | FR-NTF-01〜06, FR-IMP-18, FR-BUD-05, FR-BAK-04 | `App/Kakeibo/Notifications/*.swift` |
+| DD-SET-01 | C-15 | FR-NTF-04, DR-04 | `App/Kakeibo/App/AppSettings.swift` |
+| DD-UI-01〜09 | C-01 | UI-01〜08, FR-TRX-*, FR-SUM-*, FR-BUD-*, FR-BAL-*, FR-IMP-14〜17, FR-NTF-07, FR-BAK-*, NFR-06 | `App/Kakeibo/Views/*.swift` |
+| DD-CI-01 | — | CON-08 | `.github/workflows/*.yml` |

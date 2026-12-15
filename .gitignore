@@ -1,0 +1,19 @@
+# 実メールの見本（氏名・メールアドレスを含む。絶対に公開しない）
+sample/
+samples/
+
+# Xcode（project.yml から CI で生成する: SAD AD-10）
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+build/
+
+# Swift Package
+.build/
+.swiftpm/
+Package.resolved
+
+# OS
+.DS_Store
+Thumbs.db
