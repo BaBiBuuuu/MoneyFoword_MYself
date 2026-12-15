@@ -7,7 +7,9 @@ typealias LedgerCategory = KakeiboCore.Category
 /// SwiftUI の Transaction と区別するための別名
 typealias LedgerTransaction = KakeiboCore.Transaction
 
-/// 画面が読むデータ（保存のたびに読み直す。DD-UI）
+/// 画面が読むデータ（保存のたびに読み直す。DD-DAT-02）。
+/// 取引は全件ではなく、画面が使う範囲だけを読む（NFR-04）:
+/// 表示中の月とその前月、口座ごとの最新の基準点より後、予定・未済・仮、要入力
 @MainActor
 @Observable
 final class LedgerData {
@@ -17,26 +19,77 @@ final class LedgerData {
     var transactions: [Transaction] = []
     var budgets: [Budget] = []
     var anchors: [BalanceAnchor] = []
+    /// 未解析トレイのメール
     var rawMails: [RawMail] = []
     var loaded = false
+    /// 読んである月（表示中の月とその前月）
+    private var loadedMonths: Set<YearMonth> = []
     /// 読み直した時刻（予定の確定などの判定に使う）
     var now = Date()
 
     let calendar = Calendar.japan
 
-    var env: AppEnvironment { .shared }
+    let env: AppEnvironment
+
+    init(env: AppEnvironment = .shared) {
+        self.env = env
+    }
 
     func reload() async {
-        guard let s = try? await env.store.snapshot(exportedAt: Date()) else { return }
-        accounts = s.accounts.sorted { ($0.sortOrder, $0.name) < ($1.sortOrder, $1.name) }
-        categories = s.categories.sorted { $0.sortOrder < $1.sortOrder }
-        tags = s.tags.sorted { $0.name < $1.name }
-        transactions = s.transactions
-        budgets = s.budgets
-        anchors = s.balanceAnchors
-        rawMails = s.rawMails
-        now = Date()
-        loaded = true
+        let store = env.store
+        let now = env.clock.now
+        let current = YearMonth(date: now, calendar: calendar)
+        let months = loadedMonths.union([current, current.previous])
+        do {
+            let accounts = try await store.accounts()
+            var anchors: [BalanceAnchor] = []
+            for a in accounts { anchors += try await store.anchors(accountId: a.id) }
+            var queries = months.map { m -> TransactionQuery in
+                let r = m.interval(in: calendar)
+                return TransactionQuery(occurredFrom: r.start, occurredTo: r.end)
+            }
+            for a in accounts {
+                let anchor = anchors.filter { $0.accountId == a.id }.max { $0.at < $1.at }
+                queries.append(TransactionQuery(effectiveAfter: anchor?.at, accountIds: [a.id]))
+            }
+            queries.append(TransactionQuery(statuses: [.scheduled, .failed, .provisional]))
+            queries.append(TransactionQuery(needsInput: true))
+            var byId: [UUID: Transaction] = [:]
+            for q in queries {
+                for t in try await store.transactions(q) { byId[t.id] = t }
+            }
+            let categories = try await store.categories()
+            let tags = try await store.tags()
+            let budgets = try await store.budgets()
+            let inbox = try await store.rawMails(inboxOnly: true)
+
+            self.accounts = accounts.sorted { ($0.sortOrder, $0.name) < ($1.sortOrder, $1.name) }
+            self.categories = categories.sorted { $0.sortOrder < $1.sortOrder }
+            self.tags = tags.sorted { $0.name < $1.name }
+            self.transactions = Array(byId.values)
+            self.budgets = budgets
+            self.anchors = anchors
+            self.rawMails = inbox
+            self.loadedMonths = months
+            self.now = now
+            self.loaded = true
+        } catch {
+            return
+        }
+    }
+
+    /// 家計簿の画面で別の月を開いたとき、その月と前月を読み足す
+    func ensureLoaded(_ month: YearMonth) async {
+        let missing = [month, month.previous].filter { !loadedMonths.contains($0) }
+        guard !missing.isEmpty else { return }
+        var byId = Dictionary(transactions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for m in missing {
+            let r = m.interval(in: calendar)
+            guard let txs = try? await env.store.transactions(TransactionQuery(occurredFrom: r.start, occurredTo: r.end)) else { return }
+            for t in txs { byId[t.id] = t }
+            loadedMonths.insert(m)
+        }
+        transactions = Array(byId.values)
     }
 
     // MARK: 参照

@@ -100,3 +100,21 @@ struct NeedsInputListView: View {
         }
     }
 }
+
+/// 取引の元のメールを保存先から読む（画面のデータには未解析トレイの分しかないため）
+struct RawMailLoader: View {
+    let id: UUID
+    @State private var mail: RawMail??
+
+    var body: some View {
+        switch mail {
+        case .none:
+            ProgressView()
+                .task { mail = .some(try? await AppEnvironment.shared.store.rawMail(id: id)) }
+        case .some(.none):
+            ContentUnavailableView("元のメールが見つかりません", systemImage: "envelope")
+        case .some(.some(let m)):
+            RawMailView(mail: m)
+        }
+    }
+}

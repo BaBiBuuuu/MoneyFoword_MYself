@@ -14,7 +14,7 @@
 | 版 | 日付 | 内容 |
 | --- | --- | --- |
 | 1.0 | 2026-12-15 | 初版 |
-| 1.1 | 2026-12-15 | 実装に合わせた修正: 取込ログの `hash` を `contentHash` に改名。`LedgerStore` に `anchors`・`rawMails`・`rawMailsWithBody` を追加し、`latestAnchor` を拡張メソッドに。`ChangeSet` に `upsertCategories`・`deleteAnchorIds`。口座引落は内容名を店名にし、店名の入力を促すのはカード支出だけ（DD-BLD-01）。画面は `LedgerData` で読む（DD-DAT-02）。MVP では `AppShortcutsProvider` に登録しない（DD-INT-01）。13 章のソースを実際のファイルに合わせた。タグの名前の変更・削除（`ChangeSet.deleteTagIds`）を追加 |
+| 1.1 | 2026-12-15 | 実装に合わせた修正: 取込ログの `hash` を `contentHash` に改名。`LedgerStore` に `anchors`・`rawMails`・`rawMailsWithBody` を追加し、`latestAnchor` を拡張メソッドに。`ChangeSet` に `upsertCategories`・`deleteAnchorIds`。口座引落は内容名を店名にし、店名の入力を促すのはカード支出だけ（DD-BLD-01）。画面は `LedgerData` で必要な範囲だけ読み、取引の絞り込みは保存先で行う（DD-DAT-02。IT-017 で全件の読込が 3 秒かかったため）。MVP では `AppShortcutsProvider` に登録しない（DD-INT-01）。13 章のソースを実際のファイルに合わせた。タグの名前の変更・削除（`ChangeSet.deleteTagIds`）を追加 |
 
 ---
 
@@ -830,7 +830,8 @@ sequenceDiagram
 - `transactions(_ q:)`: `occurredFrom/To` か `effectiveAfter` があれば `#Predicate` で日付の範囲を絞り、残りの条件はメモリ上で絞る。
 - `commit(_:)`: 変更を `ModelContext` に反映し、`save()` を 1 回呼ぶ。失敗したら `rollback()` して例外を投げる（AD-08）。
 - `replaceAll(_:)`: 全エンティティを消してから入れ直し、`save()` を 1 回呼ぶ。
-- 保存のたびに `Notification.Name.ledgerDidChange` をメインスレッドで出す。画面は `LedgerData`（`@Observable`）が `snapshot` で全件を読み直し、ドメイン型のまま計算に渡す（個人の件数なら十分速い。NFR-04 は ST で確かめる）。
+- 保存のたびに `Notification.Name.ledgerDidChange` をメインスレッドで出す。画面は `LedgerData`（`@Observable`）が読み直し、ドメイン型のまま計算に渡す。取引は全件を読まず、表示中の月とその前月、口座ごとの最新の基準点より後、予定・未済・仮、要入力だけを読む（別の月は開いたときに `ensureLoaded` で読み足す）。CSV の書き出しだけは保存先から全件を読む。
+- `transactions(_:)` は、発生日時・反映日時・要入力・口座（1 件）・状態の条件を `#Predicate` で保存先に渡し、残りの条件だけをメモリで絞る（5 万件をすべてドメイン型に変えると 3 秒かかったため。IT-017）。
 
 ### 12.5 DD-DAT-03 初期データ
 

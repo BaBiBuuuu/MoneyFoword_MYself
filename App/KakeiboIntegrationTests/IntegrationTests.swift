@@ -374,13 +374,55 @@ final class IntegrationTests: XCTestCase {
             let txs = try await store.transactions(TransactionQuery(occurredFrom: r.start, occurredTo: r.end))
             _ = LedgerCalculator.monthSummary(month: month, transactions: txs, categories: categories, now: now, calendar: .japan)
         }
-        // NFR-04: 一覧の初期表示（画面は全件を読み直す。DD-DAT-02）
-        let listTime = try await clock.measure {
-            _ = try await store.snapshot(exportedAt: now)
+        // NFR-04: 一覧の初期表示（画面のデータの読込。表示中の月・基準点の後・予定・要入力だけを読む。DD-DAT-02）
+        let data = await LedgerData(env: env)
+        let listTime = await clock.measure {
+            await data.reload()
         }
-        print("IT-017 取込 \(importTime) / 月の集計 \(summaryTime) / 全件の読込 \(listTime)")
+        let loadedCount = await data.transactions.count
+        XCTAssertGreaterThan(loadedCount, 0)
+        XCTAssertLessThan(loadedCount, 50_000)
+        print("IT-017 取込 \(importTime) / 月の集計 \(summaryTime) / 画面のデータの読込 \(listTime)（\(loadedCount) 件）")
         XCTAssertLessThan(importTime, .seconds(1))
         XCTAssertLessThan(summaryTime, .milliseconds(500))
         XCTAssertLessThan(listTime, .seconds(1))
+    }
+
+    // MARK: IT-07 画面のデータの読込範囲（DD-DAT-02, NFR-04）
+
+    func test_IT018_画面のデータは必要な範囲だけ読み_残高は全件で計算したものと同じ() async throws {
+        let bank = Account(name: "テスト銀行", kind: .bank)
+        let old = Transaction(occurredAt: jst("2026-08-05"), amount: 700, type: .withdrawal)
+        let txs = [
+            Transaction(occurredAt: jst("2026-09-15"), amount: 5_000, type: .deposit, accountId: bank.id),
+            Transaction(occurredAt: jst("2026-10-10"), amount: 3_000, type: .deposit, accountId: bank.id),
+            Transaction(occurredAt: jst("2026-12-10"), amount: 1_000, type: .withdrawal, accountId: bank.id),
+            Transaction(occurredAt: jst("2026-06-01"), amount: 0, type: .cardSpend, amountNeedsInput: true),
+            old,
+        ]
+        let anchor = BalanceAnchor(accountId: bank.id, at: jst("2026-10-01"), amount: 100_000)
+        var c = ChangeSet()
+        c.upsertAccounts = [bank]
+        c.insertAnchors = [anchor]
+        c.upsertTransactions = txs
+        try await store.commit(c)
+
+        let env = makeEnv()
+        let data = await LedgerData(env: env)
+        await data.reload()
+        let all = try await store.transactions(.all)
+        let expected = BalanceCalculator.estimatedBalance(accountId: bank.id, anchor: anchor,
+                                                          transactions: all.filter { $0.involves(bank.id) }, now: now)
+        let balance = await data.balance(bank)
+        XCTAssertEqual(expected, 102_000)
+        XCTAssertEqual(balance, expected)
+        let needs = await data.needsInput.count
+        XCTAssertEqual(needs, 1)
+        let aug = YearMonth(year: 2026, month: 8)
+        var inAug = await data.transactions(in: aug)
+        XCTAssertTrue(inAug.isEmpty, "表示していない月は読まない")
+        await data.ensureLoaded(aug)
+        inAug = await data.transactions(in: aug)
+        XCTAssertEqual(inAug.map(\.id), [old.id])
     }
 }

@@ -58,6 +58,7 @@ struct LedgerView: View {
                 .accessibilityLabel("取引を追加")
         }
         .refreshable { await data.reload() }
+        .task(id: month) { await data.ensureLoaded(month ?? data.currentMonth) }
     }
 
     private func groupedByDay(_ txs: [LedgerTransaction]) -> [(day: Date, items: [LedgerTransaction])] {

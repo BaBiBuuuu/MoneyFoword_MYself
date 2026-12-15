@@ -202,7 +202,7 @@ struct BackupView: View {
                 if let exported {
                     ShareLink(item: exported) { Label(exported.lastPathComponent, systemImage: "square.and.arrow.up") }
                 }
-                Button("取引の CSV を作る") { makeCSV() }
+                Button("取引の CSV を作る") { Task { await makeCSV() } }
                 if let csv {
                     ShareLink(item: csv) { Label(csv.lastPathComponent, systemImage: "square.and.arrow.up") }
                 }
@@ -246,11 +246,13 @@ struct BackupView: View {
         }
     }
 
-    private func makeCSV() {
-        let d = CSVExporter.export(transactions: data.transactions, accounts: data.accounts, categories: data.categories,
-                                   tags: data.tags, now: Date(), calendar: data.calendar)
+    private func makeCSV() async {
         let url = FileManager.default.temporaryDirectory.appending(path: "kakeibo-\(Fmt.file(Date())).csv")
         do {
+            // 画面のデータは一部の取引だけなので、保存先から全件を読む
+            let all = try await AppEnvironment.shared.store.transactions(.all)
+            let d = CSVExporter.export(transactions: all, accounts: data.accounts, categories: data.categories,
+                                       tags: data.tags, now: Date(), calendar: data.calendar)
             try d.write(to: url, options: [.atomic, .completeFileProtection])
             csv = url
         } catch {

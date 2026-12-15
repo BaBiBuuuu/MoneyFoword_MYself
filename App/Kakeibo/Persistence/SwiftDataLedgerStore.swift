@@ -52,12 +52,34 @@ actor SwiftDataLedgerStore: LedgerStore {
         try transactionEntity(id)?.domain
     }
 
+    /// 絞り込みはできるだけ保存先で行い、ドメイン型に変える件数を減らす（NFR-04）。
+    /// 保存先で絞れない条件は `matches` で仕上げる
     func transactions(_ query: TransactionQuery) async throws -> [Transaction] {
         let from = query.occurredFrom ?? .distantPast
         let to = query.occurredTo ?? .distantFuture
+        let eff = query.effectiveAfter ?? .distantPast
+        let predicate: Predicate<TransactionEntity>
+        if query.needsInput == true {
+            predicate = #Predicate {
+                $0.occurredAt >= from && $0.occurredAt < to && $0.effectiveAt > eff
+                    && ($0.amountNeedsInput || $0.merchantNeedsInput)
+            }
+        } else if let ids = query.accountIds, ids.count == 1, let one = ids.first {
+            let id: UUID? = one
+            predicate = #Predicate {
+                $0.occurredAt >= from && $0.occurredAt < to && $0.effectiveAt > eff
+                    && ($0.accountId == id || $0.transferAccountId == id)
+            }
+        } else if let statuses = query.statuses {
+            let raw = statuses.map(\.rawValue)
+            predicate = #Predicate {
+                $0.occurredAt >= from && $0.occurredAt < to && $0.effectiveAt > eff && raw.contains($0.status)
+            }
+        } else {
+            predicate = #Predicate { $0.occurredAt >= from && $0.occurredAt < to && $0.effectiveAt > eff }
+        }
         let d = FetchDescriptor<TransactionEntity>(
-            predicate: #Predicate { $0.occurredAt >= from && $0.occurredAt < to },
-            sortBy: [SortDescriptor(\.occurredAt), SortDescriptor(\.createdAt)])
+            predicate: predicate, sortBy: [SortDescriptor(\.occurredAt), SortDescriptor(\.createdAt)])
         return try modelContext.fetch(d).map(\.domain).filter(query.matches)
     }
 

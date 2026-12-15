@@ -119,8 +119,8 @@ struct TransactionEditView: View {
                     }
                 }
             }
-            if let rid = o.rawMailId, let raw = data.rawMails.first(where: { $0.id == rid }) {
-                NavigationLink("元のメール") { RawMailView(mail: raw) }
+            if let rid = o.rawMailId {
+                NavigationLink("元のメール") { RawMailLoader(id: rid) }
             }
             LabeledContent("状態", value: data.status(o).displayName)
             if o.status == .failed || o.status == .scheduled {
