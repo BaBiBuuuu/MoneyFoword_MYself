@@ -31,11 +31,14 @@ jobs:
         run: |
           set -o pipefail
           swift test --parallel --xunit-output ../unit-tests.xml 2>&1 | tee ../unit-tests.log
+      # 保存枠（無料 0.5 GB）を使い切らないよう、結果は 1 日で消す。保存に失敗しても試験の合否は変えない
       - name: Upload results
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-results
+          retention-days: 1
           path: |
             unit-tests.xml
             unit-tests.log
@@ -72,12 +75,21 @@ jobs:
           grep -q "TEST SUCCEEDED" ../integration-tests.log
       - name: Upload results
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: integration-test-results
-          path: |
-            integration-tests.log
-            integration-tests.xcresult
+          retention-days: 1
+          path: integration-tests.log
+      # xcresult は大きい（数十 MB）ので、失敗したときだけ残す
+      - name: Upload result bundle
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-test-xcresult
+          retention-days: 1
+          path: integration-tests.xcresult
 
   ipa:
     runs-on: macos-15
@@ -110,10 +122,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Kakeibo-ipa
+          retention-days: 3
           path: Kakeibo.ipa
       - name: Upload build log
-        if: always()
+        if: failure()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: ipa-build-log
+          retention-days: 1
           path: ipa-build.log
