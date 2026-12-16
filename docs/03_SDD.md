@@ -17,6 +17,7 @@
 | 1.1 | 2026-12-15 | 実装に合わせた修正: 取込ログの `hash` を `contentHash` に改名。`LedgerStore` に `anchors`・`rawMails`・`rawMailsWithBody` を追加し、`latestAnchor` を拡張メソッドに。`ChangeSet` に `upsertCategories`・`deleteAnchorIds`。口座引落は内容名を店名にし、店名の入力を促すのはカード支出だけ（DD-BLD-01）。画面は `LedgerData` で必要な範囲だけ読み、取引の絞り込みは保存先で行う（DD-DAT-02。IT-017 で全件の読込が 3 秒かかったため）。MVP では `AppShortcutsProvider` に登録しない（DD-INT-01）。13 章のソースを実際のファイルに合わせた。タグの名前の変更・削除（`ChangeSet.deleteTagIds`）を追加 |
 | 1.2 | 2026-12-16 | SRS 1.3 の追加分を設計した: カードの締め日・引落日（DD-DOM-10）、請求の期間・金額・状態と使えるお金・資産の推移（DD-BIL-01〜03、8.10〜8.12 節）、手入力の請求額と事前通知の照合（DD-REC-04）、請求額の入力とメールで届かなかった分（DD-UPD-01）、締め日の初期値とデータの消去（DD-MNT-01）、スキーマ版 2（DD-DAT-01）、画面 DD-UI-10〜12。`UpdateError` は画面に出す文言を持つ（`LocalizedError`） |
 | 1.3 | 2026-12-16 | 実機の不具合への対応: まとめて渡ったメールを 1 通ずつに分ける（DD-IMP-04、`MailBatch`、`MailHasher.hash(_:part:)`）。差出人がメールアドレスでないときは件名・本文で選ぶ（DD-PAR-07）。失敗の理由 `unknownSender`・`unsplittableBatch`・`ambiguousBatch` を追加。`smbc-card-usage` の店名から利用区分「(買物)」を外す |
+| 1.4 | 2026-12-16 | 作者の要望（画面が文字だけで寂しい）を反映した: 見た目の共通部品（DD-UI-13）を追加し、ホーム（DD-UI-02）を枠ごとの表示に、家計簿（DD-UI-03）と予算（DD-UI-04）にカテゴリの色とアイコンを付けた |
 
 ---
 
@@ -956,9 +957,9 @@ struct ImportMailIntent: AppIntent {
 | DD | 画面（SRS UI） | 主な表示と操作 | 使う計算 |
 | --- | --- | --- | --- |
 | DD-UI-01 | `RootTabView` | 5 タブ（ホーム・家計簿・予算・口座・その他）。`AppRouter` の `route` でシートや画面を開く | — |
-| DD-UI-02 | `HomeView`（UI-01） | 今月の支出、全体予算の残り、使えるお金（銀行ごとの推定残高と合計、カードごとの引落予定と合計・確定と未確定の内訳、使えるお金。資産の推移を開く）、最近の取引 5 件、未解析・要入力の件数バッジ（タップで一覧） | DD-CAL-01, 03, DD-BAL-02, DD-BIL-03 |
-| DD-UI-03 | `LedgerView`（UI-02） | 月の切替、支出・収入・前月比、円グラフ（Swift Charts の `SectorMark`）、日付ごとの取引一覧、＋ボタンで手入力 | DD-CAL-01, 02 |
-| DD-UI-04 | `BudgetView`（UI-03） | 全体と大項目の予算、消化率のバー、1 日あたりの額、予算の編集（毎月 / この月だけ） | DD-CAL-03, 04 |
+| DD-UI-02 | `HomeView`（UI-01） | 枠（`CardBox`）を縦に並べる: ① 使えるお金（大きな数字、銀行の合計とカードの引落予定、確定と未確定の内訳。資産の推移を開く） ② 今月の支出（全体予算の消化率の棒、残り、1 日あたり、収入） ③ 使い道（支出の多い大項目 5 つをアイコンと棒で） ④ 確認が必要（未解析・要入力の件数。タップで一覧） ⑤ 口座とカード（銀行ごとの推定残高、カードごとの引落予定。カードは請求の画面を開く） ⑥ 最近の取引 5 件 | DD-CAL-01, 03, DD-BAL-02, DD-BIL-03 |
+| DD-UI-03 | `LedgerView`（UI-02） | 月の切替、支出・収入・前月比、ドーナツ型の円グラフ（Swift Charts の `SectorMark`。色は大項目ごとに固定、中央に支出の合計）と大項目ごとのアイコン・金額・割合・棒、日付ごとの取引一覧（アイコン付き）、＋ボタンで手入力 | DD-CAL-01, 02 |
+| DD-UI-04 | `BudgetView`（UI-03） | 全体と大項目の予算（アイコン、使った額と割合、消化率の色付きの棒）、1 日あたりの額、予算の編集（毎月 / この月だけ） | DD-CAL-03, 04 |
 | DD-UI-05 | `AccountsView`（UI-04） | 銀行口座（推定残高・最終補正日・補正ボタン）、カード（引落予定と内訳・次の引落予定・未確定の速報。タップで DD-UI-10。未払いの補正は締め日のないカードだけ）、口座・カードの編集（締め日・引落月・引落日、引落の内容名・メール上のカード名） | DD-BAL-01〜04, DD-BIL-02 |
 | DD-UI-06 | `TransactionEditView`（UI-06） | 日付・金額・店名・カテゴリ（大→中）・タグ・メモ・口座・種別・計算対象外、元メールの表示、削除。種別の変更（振替、カード代金 ⇔ その他の引落） | DD-UPD-01 |
 | DD-UI-07 | `InboxView`（UI-07） | 未処理の失敗ログの一覧、本文の表示、「取引にする」（DD-UI-06 を下書き付きで開く）・「破棄」 | DD-UPD-01 |
@@ -967,6 +968,7 @@ struct ImportMailIntent: AppIntent {
 | DD-UI-10 | `CardBillsView`（UI-04） | 引落予定の合計と内訳、請求ごと（新しい順）の金額・状態・利用期間・結びついた引落、「確定した請求額を入れる」（`BillAmountView`）、「メールで届かなかった分を足す」（`ShortfallView`）、カードの編集 | DD-BIL-02, DD-UPD-01 |
 | DD-UI-11 | `NetWorthView`（UI-01） | 月末ごとの「銀行の合計」と「使えるお金」の折れ線（2 系列、凡例と最後の点に名前、点を選ぶと値を出す）と、月ごとの値の表。開いたときに、12 か月前より前の最新の基準点より後の取引（基準点のない銀行・締め日のないカードがあれば全件）を保存先から読み、別スレッドで計算する | DD-BIL-03 |
 | DD-UI-12 | `ResetDataView`（UI-05） | 「取引を消す」「すべて消す」。確認ダイアログで元に戻せないことを示す | DD-MNT-01 |
+| DD-UI-13 | `Theme`・`IconBadge`・`RateBar`・`CardBox`（見た目の共通部品） | 大項目の色は初期カテゴリの `key` で固定し、ユーザーが作ったものは並び順で決める。カテゴリのない種別（振替・カード代金・入金）は種別のアイコン。予算の棒は 80% で橙、100% で赤。色はシステムの色だけを使い（ダークモードで自動で変わる）、色だけで意味を伝えず名前と金額を必ず並べる（NFR-06）。取引の 1 行（`TransactionRow`）の先頭に丸いアイコンを付ける | — |
 
 **サンプルで試す（FR-IMP-17）**: 同梱のサンプル（`Resources/Samples/samples.json`、架空の値）を、メモリ上の `LedgerStore` を使う別の `ImportUseCase` に通し、結果（選ばれたテンプレート、取り出した項目、作られる取引）を表示する。実データには保存しない。
 
@@ -1020,5 +1022,5 @@ struct ImportMailIntent: AppIntent {
 | DD-INT-01 | C-02 | FR-IMP-01, 02, IF-01 | `App/Kakeibo/Intents/ImportMailIntent.swift` |
 | DD-NTF-01, 02 | C-11 | FR-NTF-01〜06, FR-IMP-18, FR-BUD-05, FR-BAK-04 | `App/Kakeibo/Notifications/UserNotificationNotifier.swift`・`NotificationResponder.swift` |
 | DD-SET-01 | C-15 | FR-NTF-04, DR-04 | `App/Kakeibo/App/AppEnvironment.swift`（`AppSettings`） |
-| DD-UI-01〜12 | C-01 | UI-01〜08, FR-TRX-*, FR-SUM-*, FR-BUD-*, FR-BAL-*, FR-IMP-14〜17, FR-NTF-07, FR-BAK-*, NFR-06 | `App/Kakeibo/Views/*.swift`（`LedgerData` を含む） |
+| DD-UI-01〜13 | C-01 | UI-01〜08, FR-TRX-*, FR-SUM-*, FR-BUD-*, FR-BAL-*, FR-IMP-14〜17, FR-NTF-07, FR-BAK-*, NFR-06 | `App/Kakeibo/Views/*.swift`（`LedgerData` を含む） |
 | DD-CI-01 | — | CON-08 | `.github/workflows/ci.yml` |

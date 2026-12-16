@@ -93,6 +93,7 @@ struct TransactionRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
+            IconBadge(look: data.look(transaction: t))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(title).lineLimit(1)
@@ -106,6 +107,7 @@ struct TransactionRow: View {
                 .foregroundStyle(amountColor)
                 .strikethrough(t.excluded)
         }
+        .contentShape(Rectangle())
     }
 
     private var title: String {

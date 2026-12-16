@@ -46,7 +46,7 @@ flowchart LR
 | FR-IMP-20 | 取込しないテンプレート | MVP | UR-01 | C-04, C-05 | IFC-02 | DD-PAR-03, DD-TPL-05 | UT-018, UT-023, UT-066 | なし | ST-05 |
 | FR-IMP-21 | 文字の正規化 | MVP | UR-01, UR-06 | C-04 | IFC-02 | DD-PAR-01 | UT-001〜005, UT-007, UT-019, UT-020 | なし | ST-04 |
 | FR-IMP-22 | 口座の自動作成 | MVP | UR-01, UR-06 | C-06, C-03 | IFC-03 | DD-BLD-02 | UT-029, UT-030 | なし | ST-03 |
-| FR-IMP-23 | まとめて渡ったメール | MVP | UR-01 | C-03 | IFC-01 | DD-IMP-04 | UT-127〜130 | なし | なし |
+| FR-IMP-23 | まとめて渡ったメール | MVP | UR-01 | C-03 | IFC-01 | DD-IMP-04 | UT-127〜130 | なし | ST-27 |
 | FR-NTF-01 | 記録の通知 | MVP | UR-02 | C-03, C-11 | IFC-04 | DD-NTC-01, DD-NTF-01 | UT-062, UT-096 | IT-012 | なし |
 | FR-NTF-02 | 通知でタグ・メモ | MVP | UR-02 | C-11, C-20 | IFC-08 | DD-NTF-01, DD-NTF-02, DD-UPD-01, DD-UPD-02 | UT-079, UT-081, UT-082 | IT-011 | ST-06 |
 | FR-NTF-03 | 通知でカテゴリ変更 | MVP | UR-02 | C-11, C-01 | IFC-08 | DD-NTF-02, DD-UI-09 | UT-085 | IT-011 | ST-07 |
@@ -158,7 +158,7 @@ flowchart LR
 | NFR-03 | 取込 1 秒以内 | UR-01 | AD-07, C-03, C-04 | DD-IMP-01, DD-TPL-03 | なし | IT-017 | なし |
 | NFR-04 | 5 万件の一覧・集計 | UR-05 | AD-07, C-08, C-09, C-12 | DD-DAT-02 | なし | IT-017, IT-018 | なし |
 | NFR-05 | データを壊さない | UR-01 | AD-08, C-03, C-12 | DD-PRT-01, DD-DAT-02 | UT-069, UT-077 | なし | なし |
-| NFR-06 | アクセシビリティ | UR-05 | C-01 | DD-UI-01〜09 | なし | なし | ST-21 |
+| NFR-06 | アクセシビリティ | UR-05 | C-01 | DD-UI-01〜09, DD-UI-13 | なし | なし | ST-21, ST-28 |
 | NFR-07 | 表記 | UR-06 | C-01, C-05 | DD-TPL-02, DD-UI-08 | なし | なし | ST-22 |
 | NFR-08 | データの収集なし | UR-07 | AD-12 | DD-APP-02 | なし | なし | ST-22 |
 | NFR-09 | iOS 17 以上 | — | AD-10 | DD-APP-02 | なし | なし | ST-01 |

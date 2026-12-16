@@ -15,10 +15,24 @@ struct BudgetView: View {
                                        description: Text("右上の「編集」から全体や大項目の予算を決めてください。"))
             }
             ForEach(statuses, id: \.budget.id) { s in
-                Section(s.isOverall ? "全体" : data.categoryName(s.budget.categoryId)) {
-                    LabeledContent("使った額", value: "\(s.spent.yen) / \(s.budget.amount.yen)")
-                    ProgressView(value: min(s.rate, 1))
-                        .tint(s.rate >= 1 ? .red : (s.rate >= 0.8 ? .orange : .accentColor))
+                let look = s.isOverall ? Look(icon: "yensign.circle", color: Theme.money) : data.look(category: s.budget.categoryId)
+                Section {
+                    HStack(spacing: 12) {
+                        IconBadge(look: look)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(s.spent.yen).font(.title3.weight(.semibold)).monospacedDigit()
+                                Text("/ \(s.budget.amount.yen)").font(.footnote).foregroundStyle(.secondary)
+                                Spacer()
+                                Text("\(Int((s.rate * 100).rounded()))%")
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(s.rate >= 1 ? Color.red : Color.secondary)
+                            }
+                            RateBar(rate: s.rate, color: Theme.budgetColor(s.rate), height: 10)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .accessibilityElement(children: .combine)
                     LabeledContent("残り", value: s.remaining.yen)
                     if let daily = BudgetCalculator.dailyAllowance(amount: s.budget.amount, spent: s.spent, month: month,
                                                                    now: data.now, calendar: data.calendar) {
@@ -27,6 +41,8 @@ struct BudgetView: View {
                     if s.budget.month != nil {
                         Text("この月だけの予算").font(.caption).foregroundStyle(.secondary)
                     }
+                } header: {
+                    Text(s.isOverall ? "全体" : data.categoryName(s.budget.categoryId))
                 }
             }
         }

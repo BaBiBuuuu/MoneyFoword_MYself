@@ -31,15 +31,42 @@ struct LedgerView: View {
                 LabeledContent("前月比（支出）", value: (diff > 0 ? "+" : "") + diff.yen)
             }
             if !summary.breakdown.isEmpty {
+                // 色はカテゴリごとに固定（DD-UI-13）。名前と金額は下の一覧に必ず並べる
+                let scale = colorScale(summary.breakdown)
                 Section("支出の内訳") {
-                    Chart(summary.breakdown, id: \.categoryId) { item in
-                        SectorMark(angle: .value("金額", item.amount), innerRadius: .ratio(0.55), angularInset: 1)
-                            .foregroundStyle(by: .value("カテゴリ", data.categoryName(item.categoryId)))
+                    ZStack {
+                        Chart(summary.breakdown, id: \.categoryId) { item in
+                            SectorMark(angle: .value("金額", item.amount), innerRadius: .ratio(0.6), angularInset: 1.5)
+                                .cornerRadius(3)
+                                .foregroundStyle(by: .value("カテゴリ", data.majorName(item.categoryId)))
+                        }
+                        .chartForegroundStyleScale(domain: scale.names, range: scale.colors)
+                        .chartLegend(.hidden)
+                        VStack(spacing: 2) {
+                            Text("支出").font(.caption).foregroundStyle(.secondary)
+                            Text(summary.expense.yen).font(.headline.monospacedDigit())
+                        }
                     }
                     .frame(height: 220)
+                    .accessibilityHidden(true)
                     ForEach(summary.breakdown, id: \.categoryId) { item in
-                        LabeledContent(data.categoryName(item.categoryId),
-                                       value: "\(item.amount.yen)（\(Int((item.ratio * 100).rounded()))%）")
+                        let look = data.look(category: item.categoryId)
+                        HStack(spacing: 10) {
+                            IconBadge(look: look, size: 28)
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(data.majorName(item.categoryId))
+                                    Spacer()
+                                    Text(item.amount.yen).monospacedDigit()
+                                    Text("\(Int((item.ratio * 100).rounded()))%")
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                        .frame(minWidth: 40, alignment: .trailing)
+                                }
+                                RateBar(rate: item.ratio, color: look.color, height: 5)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
                     }
                 }
             }
@@ -59,6 +86,19 @@ struct LedgerView: View {
         }
         .refreshable { await data.reload() }
         .task(id: month) { await data.ensureLoaded(month ?? data.currentMonth) }
+    }
+
+    /// 円グラフの色の対応（同じ名前は 1 つにまとめる）
+    private func colorScale(_ items: [MonthSummary.Item]) -> (names: [String], colors: [Color]) {
+        var names: [String] = []
+        var colors: [Color] = []
+        for item in items {
+            let name = data.majorName(item.categoryId)
+            if names.contains(name) { continue }
+            names.append(name)
+            colors.append(data.look(category: item.categoryId).color)
+        }
+        return (names, colors)
     }
 
     private func groupedByDay(_ txs: [LedgerTransaction]) -> [(day: Date, items: [LedgerTransaction])] {
