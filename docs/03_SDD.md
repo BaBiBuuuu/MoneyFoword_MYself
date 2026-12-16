@@ -16,7 +16,7 @@
 | 1.0 | 2026-12-15 | 初版 |
 | 1.1 | 2026-12-15 | 実装に合わせた修正: 取込ログの `hash` を `contentHash` に改名。`LedgerStore` に `anchors`・`rawMails`・`rawMailsWithBody` を追加し、`latestAnchor` を拡張メソッドに。`ChangeSet` に `upsertCategories`・`deleteAnchorIds`。口座引落は内容名を店名にし、店名の入力を促すのはカード支出だけ（DD-BLD-01）。画面は `LedgerData` で必要な範囲だけ読み、取引の絞り込みは保存先で行う（DD-DAT-02。IT-017 で全件の読込が 3 秒かかったため）。MVP では `AppShortcutsProvider` に登録しない（DD-INT-01）。13 章のソースを実際のファイルに合わせた。タグの名前の変更・削除（`ChangeSet.deleteTagIds`）を追加 |
 | 1.2 | 2026-12-16 | SRS 1.3 の追加分を設計した: カードの締め日・引落日（DD-DOM-10）、請求の期間・金額・状態と使えるお金・資産の推移（DD-BIL-01〜03、8.10〜8.12 節）、手入力の請求額と事前通知の照合（DD-REC-04）、請求額の入力とメールで届かなかった分（DD-UPD-01）、締め日の初期値とデータの消去（DD-MNT-01）、スキーマ版 2（DD-DAT-01）、画面 DD-UI-10〜12。`UpdateError` は画面に出す文言を持つ（`LocalizedError`） |
-| 1.3 | 2026-12-16 | 実機の不具合への対応: 差出人で発信元が決まらないときは件名・本文で選ぶ（DD-PAR-03, DD-PAR-07、`notApplicable` を廃止し `unknownSender` を追加）。`smbc-card-usage` の店名から利用区分「(買物)」を外す |
+| 1.3 | 2026-12-16 | 実機の不具合への対応: まとめて渡ったメールを 1 通ずつに分ける（DD-IMP-04、`MailBatch`、`MailHasher.hash(_:part:)`）。差出人がメールアドレスでないときは件名・本文で選ぶ（DD-PAR-07）。失敗の理由 `unknownSender`・`unsplittableBatch`・`ambiguousBatch` を追加。`smbc-card-usage` の店名から利用区分「(買物)」を外す |
 
 ---
 
@@ -268,7 +268,9 @@ flowchart TD
     IN --> N2["DD-PAR-02 差出人アドレスの取り出し"]
     N1 & N2 --> M["DD-PAR-03 テンプレートの選択<br/>差出人 → 件名 → 本文の条件<br/>priority の大きい順"]
     M -- 一致なし --> REG{"差出人は登録済みの<br/>発信元？"}
-    REG -- いいえ --> FB["DD-PAR-07 件名・本文で<br/>全テンプレートから選び、順に解析"]
+    REG -- いいえ --> ADR{"差出人は<br/>メールアドレス？"}
+    ADR -- はい --> NA["notApplicable（対象外）"]
+    ADR -- いいえ --> FB["DD-PAR-07 件名・本文で<br/>全テンプレートから選び、順に解析"]
     FB -- 解析できた --> OK
     FB -- どれも合わない --> F0["failed（unknownSender）"]
     REG -- はい --> F1["failed（テンプレートなし）"]
@@ -286,11 +288,14 @@ flowchart TD
 public enum ParseOutcome: Equatable, Sendable {
     case parsed(ParsedMail)
     case ignored(templateId: String)
+    case notApplicable
     case failed(templateId: String?, reason: ParseFailure)
 }
 public enum ParseFailure: Equatable, Sendable {
     case noTemplateForSubject          // 登録済みの差出人だが件名が合わない
-    case unknownSender(String)         // 差出人が発信元に当たらず、件名・本文でも決まらない
+    case unknownSender(String)         // 差出人がアドレスでなく、件名・本文でも決まらない
+    case unsplittableBatch(Int)        // まとめて渡ったメールを分けられない（DD-IMP-04）
+    case ambiguousBatch(Int)           // まとめて渡ったメールに同じ種類が複数ある（DD-IMP-04）
     case missingField(String)          // 必須項目が取れない
     case invalidValue(field: String, raw: String)  // 金額・日付に変換できない
 }
@@ -416,8 +421,8 @@ public struct ParsedMail: Equatable, Sendable {
 1. 差出人アドレス（DD-PAR-02）を `match.senders` に含むテンプレートを集める。
 2. `priority` の大きい順、同じなら `id` の辞書順に並べる。
 3. 件名・本文の条件をすべて満たす最初の 1 つを選ぶ。
-4. なければ、差出人がいずれかの発信元（DD-TPL-02）の `senders` に含まれるなら `failed(nil, .noTemplateForSubject)`。
-5. DD-PAR-07 差出人がどの発信元の `senders` にも含まれないとき（ショートカットの「差出人」に連絡先の名前だけが入る場合など）は、全テンプレートを 2. の順に並べ、件名・本文の条件を満たすものを順に解析する。最初に `parsed` か `ignored` になったものを結果とする。すべて `failed` なら最初の `failed` を、条件を満たすものが 1 つもなければ `failed(nil, .unknownSender(差出人))` を返す。どちらも未解析トレイに入り、差出人が見える。
+4. なければ、差出人がいずれかの発信元（DD-TPL-02）の `senders` に含まれるなら `failed(nil, .noTemplateForSubject)`。どの発信元にも含まれないメールアドレスなら `notApplicable`。
+5. DD-PAR-07 差出人がメールアドレスでないとき（ショートカットの「差出人」に連絡先の名前だけが入る場合など）は、全テンプレートを 2. の順に並べ、件名・本文の条件を満たすものを順に解析する。最初に `parsed` か `ignored` になったものを結果とする。すべて `failed` なら最初の `failed` を返す。条件を満たすものが 1 つもなければ、件名・本文がどちらも空なら `notApplicable`、そうでなければ `failed(nil, .unknownSender(差出人))` を返す。どちらも未解析トレイに入り、差出人が見える。
 
 ### 4.8 DD-TPL-02 発信元 `issuers.json`
 
@@ -682,7 +687,7 @@ flowchart TD
     H --> D{"store.rawMailExists(hash)"}
     D -- ある --> DUP(["duplicate を返す（何も保存しない）"])
     D -- ない --> P["outcome = TemplateEngine.parse（DD-PAR-06）"]
-    P -- ignored --> IG["取込ログ（ignored）を commit"] --> RIG(["ignored を返す"])
+    P -- notApplicable / ignored --> IG["取込ログ（ignored）を commit"] --> RIG(["ignored を返す"])
     P -- failed --> FL["取込ログ（failed・理由）を commit<br/>notifyUnparsed"] --> RF(["failed を返す"])
     P -- parsed --> B["plan = TransactionBuilder.build（DD-BLD-01）"]
     B -- insert --> CS["ChangeSet = 取込ログ（success）＋取引＋口座"]
@@ -701,6 +706,26 @@ flowchart TD
 - 取込ログの `body` はそのまま保存する（保持日数を過ぎたら DD-MNT-01 が消す）。
 - 予算通知の処理で失敗しても、取込の結果は `recorded` のままにする（取引はすでに保存済み）。
 - 例外は外に出さない（SAD AD-09）。
+
+### 9.1.1 DD-IMP-04 まとめて渡ったメール `MailBatch.split(_:) -> Split`（FR-IMP-23）
+
+オートメーションが一度に何通も受け取ると、ショートカットの「差出人」「件名」に全員分が改行でつながって渡り、本文も全員分がつながる（2026-12-16 に実機で確認）。`execute` は最初にこれを分ける。
+
+```mermaid
+flowchart TD
+    S(["execute(mail)"]) --> SP{"MailBatch.split"}
+    SP -- "single（差出人が 1 行）" --> ONE["1 通として DD-IMP-01 の流れ"]
+    SP -- "unsplittable（件名の行数が合わない）" --> F1["全体を failed（unsplittableBatch）で取込ログに残す"]
+    SP -- "items（差出人 i と件名 i の組）" --> L["i = 1…n を順に"]
+    L --> P{"TemplateEngine.parse<br/>同じテンプレートが前にあった？"}
+    P -- はい --> F2["failed（ambiguousBatch）で取込ログに残す"]
+    P -- いいえ --> ONE2["1 通として DD-IMP-01 の流れ<br/>（本文はつながったまま）"]
+    F2 & ONE2 --> R(["結果は、ignored・duplicate でない最初のもの<br/>なければ最初のもの"])
+```
+
+- 差出人は空行を除いて 2 行以上のとき、まとめ渡しとみなす。件名は前後の空白を除いてから改行で分ける。
+- 重複の判定（DD-HSH-02）は、1 通ずつ `MailHasher.hash(item, part: "i/n 件名")` で行う。`part` が `nil`（1 通だけ）のときは従来と同じ値になる。
+- 本文がつながっているので、同じテンプレートのメールが 2 通以上あると、どれも最初の 1 通の内容を読んでしまう。そのため 2 通目からは未解析トレイに入れ、本文から取引を作ってもらう。
 
 ### 9.2 DD-IMP-02 直列化 `ImportService`
 
@@ -985,6 +1010,7 @@ struct ImportMailIntent: AppIntent {
 | DD-CAL-01, 02 | C-08 | FR-SUM-01, 02, 04, FR-TRX-03, BR-10 | `Ledger/LedgerCalculator.swift` |
 | DD-CAL-03〜05 | C-08 | FR-BUD-01〜05 | `Ledger/BudgetCalculator.swift` |
 | DD-IMP-01〜03 | C-03 | FR-IMP-01〜07, 12, 18, FR-NTF-01, FR-BUD-05, NFR-05 | `Import/ImportUseCase.swift`（`ImportService` を含む） |
+| DD-IMP-04 | C-03 | FR-IMP-23 | `Import/MailBatch.swift`、`Import/ImportUseCase.swift`、`Import/SHA256.swift`（`MailHasher`） |
 | DD-UPD-01, 02 | C-20 | FR-NTF-02, 03, 05, 06, FR-TRX-01〜05, FR-BAL-03, 06, FR-IMP-14, DR-03, IF-03 | `UseCases/TransactionUpdater.swift`、`UseCases/NoticeFormatter.swift`（`NoteInputParser`） |
 | DD-NTC-01, DD-FMT-01 | C-11（文言）, C-01 | FR-NTF-01, 04, 06, FR-BUD-05 | `UseCases/NoticeFormatter.swift`、`Domain/YenFormatter.swift` |
 | DD-BAK-01, 02 | C-13 | FR-BAK-01〜03, IF-04, IF-05 | `Backup/BackupCodec.swift`（`CSVExporter` を含む） |

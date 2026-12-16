@@ -157,6 +157,7 @@ final class ParsingTests: XCTestCase {
             switch TemplateEngine.parse(s.mailInput, catalog: Fixtures.catalog) {
             case .parsed(let p): got = "parsed:" + p.template.id
             case .ignored(let id): got = "ignored:" + id
+            case .notApplicable: got = "notApplicable"
             case .failed(let id, let r): got = "failed:\(id ?? "-"):\(r)"
             }
             XCTAssertEqual(got, expected[s.id], s.id)
@@ -181,7 +182,10 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(p.occurredAt, jst("2026-12-14 12:15"))
     }
 
-    func test_UT021_差出人で決まらなければ件名と本文で選ぶ() {
+    func test_UT021_未登録のアドレスは対象外_アドレスでなければ件名と本文で選ぶ() {
+        // 登録のないメールアドレスは、件名が合っても対象外
+        let stranger = Fixtures.mail(sender: "news@example.com", subject: "ご利用のお知らせ", body: "x")
+        XCTAssertEqual(TemplateEngine.parse(stranger, catalog: Fixtures.catalog), .notApplicable)
         // 連絡先の名前だけが渡っても、件名・本文の条件と項目の抽出で発信元を決める
         var named = Fixtures.sample("smbc-card-usage")
         named.sender = "Olive"
@@ -199,9 +203,31 @@ final class ParsingTests: XCTestCase {
             return XCTFail()
         }
         // どれにも合わなければ、差出人を添えて失敗（未解析トレイに入る）
-        let other = Fixtures.mail(sender: "news@example.com", subject: "キャンペーンのお知らせ", body: "x")
+        let other = Fixtures.mail(sender: "お店", subject: "キャンペーンのお知らせ", body: "x")
         XCTAssertEqual(TemplateEngine.parse(other, catalog: Fixtures.catalog),
-                       .failed(templateId: nil, reason: .unknownSender("news@example.com")))
+                       .failed(templateId: nil, reason: .unknownSender("お店")))
+        // 何も入っていなければ対象外
+        let empty = Fixtures.mail(sender: "", subject: "", body: "")
+        XCTAssertEqual(TemplateEngine.parse(empty, catalog: Fixtures.catalog), .notApplicable)
+    }
+
+    func test_UT127_まとめて渡ったメールを1通ずつに分ける() {
+        let at = jst("2026-12-16 18:52")
+        let batch = MailInput(body: "本文1\n\n本文2", subject: "お知らせA\nご利用のお知らせ【三井住友カード】",
+                              sender: "news@example.com\nstatement@vpass.ne.jp\n", receivedAt: at)
+        XCTAssertEqual(MailBatch.split(batch), .items([
+            MailInput(body: "本文1\n\n本文2", subject: "お知らせA", sender: "news@example.com", receivedAt: at),
+            MailInput(body: "本文1\n\n本文2", subject: "ご利用のお知らせ【三井住友カード】", sender: "statement@vpass.ne.jp", receivedAt: at),
+        ]))
+        // 1 通だけなら分けない（「名前 <アドレス>」も 1 通）
+        XCTAssertEqual(MailBatch.split(Fixtures.sample("smbc-card-usage")), .single)
+        // 件名の行数が合わなければ分けられない
+        let broken = MailInput(body: "x", subject: "件名1", sender: "a@example.com\nb@example.com", receivedAt: at)
+        XCTAssertEqual(MailBatch.split(broken), .unsplittable(2))
+        // 1 通のときのハッシュは従来と同じ、何通目かを添えると変わる
+        let one = Fixtures.sample("smbc-card-usage")
+        XCTAssertEqual(MailHasher.hash(one), MailHasher.hash(one, part: nil))
+        XCTAssertNotEqual(MailHasher.hash(one), MailHasher.hash(one, part: "1/2 件名"))
     }
 
     func test_UT126_店名の後ろの利用区分を外す() {

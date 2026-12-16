@@ -603,6 +603,7 @@ flowchart LR
 | FR-IMP-19 | C-04, C-06, C-09 |
 | FR-IMP-20, 21 | C-04, C-05 |
 | FR-IMP-22 | C-06, C-03 |
+| FR-IMP-23 | C-03 |
 | FR-NTF-01, 04 | C-03, C-11, C-15 |
 | FR-NTF-02, 03, 05, 06 | C-11, C-20, C-01 |
 | FR-NTF-07 | C-01, C-12 |

@@ -161,13 +161,70 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(inbox.first?.templateId, "smbc-debit-failed")
     }
 
-    func test_UT074_発信元を判別できないメールは未解析トレイに入れる() async throws {
-        let outcome = await useCase().execute(Fixtures.mail(sender: "news@example.com", subject: "キャンペーンのお知らせ", body: "x"))
-        XCTAssertEqual(outcome, .failed(reason: .unknownSender("news@example.com")))
-        let unparsed = await notifier.unparsed
+    func test_UT074_未登録のアドレスは対象外_名前で判別できなければ未解析トレイ() async throws {
+        let uc = useCase()
+        let outcome = await uc.execute(Fixtures.mail(sender: "news@example.com", body: "x"))
+        XCTAssertEqual(outcome, .ignored)
+        var unparsed = await notifier.unparsed
+        XCTAssertTrue(unparsed.isEmpty)
+        let named = await uc.execute(Fixtures.mail(sender: "お店", subject: "キャンペーンのお知らせ", body: "x"))
+        XCTAssertEqual(named, .failed(reason: .unknownSender("お店")))
+        unparsed = await notifier.unparsed
         XCTAssertEqual(unparsed.count, 1)
         let inbox = try await store.rawMails(inboxOnly: true)
-        XCTAssertEqual(inbox.map(\.sender), ["news@example.com"])
+        XCTAssertEqual(inbox.map(\.sender), ["お店"])
+    }
+
+    func test_UT128_まとめて渡ったメールから対象の分だけ記録する() async throws {
+        // 2026-12-16 に実機で起きた形: 4 通が 1 回で渡り、差出人・件名・本文が全員分つながる（架空の値）
+        let olive = Fixtures.sample("smbc-card-usage")
+        let deposit = Fixtures.sample("smbc-deposit")
+        let batch = MailInput(
+            body: "お知らせの本文です。\n\n" + olive.body + "\n\nセールのご案内です。\n\n" + deposit.body,
+            subject: "お知らせ\n" + olive.subject + "\nセールのご案内\n" + deposit.subject,
+            sender: "news@example.com\nstatement@vpass.ne.jp\nshop@example.jp\nSMBC_service@dn.smbc.co.jp",
+            receivedAt: jst("2026-12-16 18:52"))
+        let uc = useCase()
+        let outcome = await uc.execute(batch)
+        guard case .recorded(_, let summary, _) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(summary, "Olive/クレジット 500円 モバイルPASMOチャージ")
+        let txs = try await allTransactions()
+        XCTAssertEqual(Set(txs.map(\.type)), [.cardSpend, .deposit])
+        XCTAssertEqual(txs.first { $0.type == .deposit }?.amountNeedsInput, true)
+        let raws = try await store.rawMails(inboxOnly: false)
+        XCTAssertEqual(raws.count, 4)
+        XCTAssertEqual(raws.filter { $0.result == .ignored }.count, 2)
+        let unparsed = await notifier.unparsed
+        XCTAssertTrue(unparsed.isEmpty)
+        // 同じものがもう一度渡っても、二重に記録しない
+        let again = await uc.execute(batch)
+        XCTAssertEqual(again, .duplicate)
+        let after = try await allTransactions()
+        XCTAssertEqual(after.count, 2)
+    }
+
+    func test_UT129_まとめて渡った同じ種類のメールは2通目を未解析トレイに入れる() async throws {
+        let olive = Fixtures.sample("smbc-card-usage")
+        let batch = MailInput(body: olive.body + "\n\n" + olive.body, subject: olive.subject + "\n" + olive.subject,
+                              sender: "statement@vpass.ne.jp\nstatement@vpass.ne.jp", receivedAt: jst("2026-12-16 18:52"))
+        let outcome = await useCase().execute(batch)
+        guard case .recorded = outcome else { return XCTFail("\(outcome)") }
+        let txs = try await allTransactions()
+        XCTAssertEqual(txs.count, 1)
+        let inbox = try await store.rawMails(inboxOnly: true)
+        XCTAssertEqual(inbox.count, 1)
+        XCTAssertEqual(inbox.first?.templateId, "smbc-card-usage")
+        let unparsed = await notifier.unparsed
+        XCTAssertEqual(unparsed.count, 1)
+    }
+
+    func test_UT130_分けられないまとめ渡しは未解析トレイに入れる() async throws {
+        let batch = MailInput(body: "x", subject: "件名1", sender: "a@example.com\nstatement@vpass.ne.jp",
+                              receivedAt: jst("2026-12-16 18:52"))
+        let outcome = await useCase().execute(batch)
+        XCTAssertEqual(outcome, .failed(reason: .unsplittableBatch(2)))
+        let inbox = try await store.rawMails(inboxOnly: true)
+        XCTAssertEqual(inbox.count, 1)
     }
 
     func test_UT125_差出人が連絡先の名前だけでも記録する() async throws {
@@ -177,8 +234,8 @@ final class ImportTests: XCTestCase {
         Ｏｌｉｖｅ／クレジットについてカードの利用内容をお知らせします。
         ご利用内容
         ご利用日時：2026/12/16 18:25
-        TEST MART TOKYO
-        （買物） 2,480円
+        TEST MART TOKYO（買物）
+        2,480円
         本メールはカードご利用の承認照会に基づく通知です。
         """
         let outcome = await useCase().execute(Fixtures.mail(sender: "Olive", body: body, at: jst("2026-12-16 18:26")))

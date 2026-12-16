@@ -4,8 +4,12 @@ import Foundation
 public enum ParseFailure: Error, Equatable, Sendable, CustomStringConvertible {
     /// 登録済みの差出人だが、件名・本文に合うテンプレートがない
     case noTemplateForSubject
-    /// 差出人が発信元に当たらず、件名・本文でも決まらない（連絡先の名前だけが渡ったときなど）
+    /// 差出人がメールアドレスでなく（連絡先の名前など）、件名・本文でも発信元が決まらない
     case unknownSender(String)
+    /// ショートカットから複数のメールがまとめて渡り、1 通ずつに分けられない
+    case unsplittableBatch(Int)
+    /// まとめて渡ったメールに同じ種類のものが複数あり、どれの内容か決められない
+    case ambiguousBatch(Int)
     /// 必須項目が取れない
     case missingField(String)
     /// 金額・日付に変換できない
@@ -21,6 +25,8 @@ public enum ParseFailure: Error, Equatable, Sendable, CustomStringConvertible {
         switch self {
         case .noTemplateForSubject: return "対応するテンプレートがありません"
         case .unknownSender(let s): return "差出人（\(s)）から発信元を判別できません"
+        case .unsplittableBatch(let n): return "\(n) 通のメールがまとめて届き、1 通ずつに分けられませんでした"
+        case .ambiguousBatch(let n): return "\(n) 通まとめて届いたメールに同じ種類のものが複数あり、内容を決められません。本文から取引を作ってください"
         case .missingField(let f): return "必要な項目（\(f)）が見つかりません"
         case .invalidValue(let f, let raw): return "項目（\(f)）の値を読めません: \(raw)"
         case .catalogUnavailable: return "テンプレートを読み込めていません"
@@ -50,6 +56,7 @@ public struct ParsedMail: Equatable, Sendable {
 public enum ParseOutcome: Equatable, Sendable {
     case parsed(ParsedMail)
     case ignored(templateId: String)
+    case notApplicable
     case failed(templateId: String?, reason: ParseFailure)
 }
 
@@ -66,7 +73,9 @@ public enum TemplateEngine {
             }
             return parse(mail, using: selected, subject: subject, body: body, catalog: catalog)
         }
-        // DD-PAR-07 差出人で決まらないとき（ショートカットに連絡先の名前だけが渡るなど）は、
+        // 登録のないメールアドレスは対象外（ほかの会社のメール）
+        if address.contains("@") { return .notApplicable }
+        // DD-PAR-07 差出人がアドレスでないとき（連絡先の名前だけが渡るなど）は、
         // 件名・本文の条件に合うテンプレートを順に試し、最初に解析できたものを使う
         var firstFailure: ParseOutcome?
         for candidate in select(catalog.templates, subject: subject, body: body) {
@@ -77,7 +86,9 @@ public enum TemplateEngine {
             }
             return outcome
         }
-        return firstFailure ?? .failed(templateId: nil, reason: .unknownSender(address))
+        if let firstFailure { return firstFailure }
+        if subject.isEmpty && body.isEmpty { return .notApplicable }
+        return .failed(templateId: nil, reason: .unknownSender(address))
     }
 
     /// 選んだテンプレートで 1 通を解析する

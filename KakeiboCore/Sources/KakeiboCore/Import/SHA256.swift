@@ -74,11 +74,13 @@ public enum SHA256 {
 
 /// DD-HSH-02 重複判定のハッシュ（FR-IMP-04）
 public enum MailHasher {
-    public static func hash(_ mail: MailInput) -> String {
+    /// part: まとめて渡ったメールの何通目か（DD-IMP-04）。1 通だけのときは nil で、従来と同じ値になる
+    public static func hash(_ mail: MailInput, part: String? = nil) -> String {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
         f.timeZone = TimeZone(secondsFromGMT: 0)
-        let text = SenderAddress.extract(mail.sender) + "\n" + f.string(from: mail.receivedAt) + "\n" + mail.body
+        var text = SenderAddress.extract(mail.sender) + "\n" + f.string(from: mail.receivedAt) + "\n" + mail.body
+        if let part { text += "\n#part " + part }
         return SHA256.hexDigest(text)
     }
 }

@@ -51,7 +51,55 @@ public struct ImportUseCase: Sendable {
     }
 
     public func execute(_ mail: MailInput) async -> ImportOutcome {
-        let hash = MailHasher.hash(mail)
+        switch MailBatch.split(mail) {
+        case .single:
+            return await executeOne(mail, part: nil)
+        case .unsplittable(let count):
+            return await failOne(mail, part: nil, templateId: nil, reason: .unsplittableBatch(count))
+        case .items(let items):
+            return await executeBatch(items)
+        }
+    }
+
+    /// DD-IMP-04 まとめて渡ったメールを 1 通ずつ取り込む。結果は、対象外・重複でない最初のもの
+    private func executeBatch(_ items: [MailInput]) async -> ImportOutcome {
+        var outcomes: [ImportOutcome] = []
+        var seenTemplates = Set<String>()
+        for (i, item) in items.enumerated() {
+            let part = "\(i + 1)/\(items.count) \(item.subject)"
+            // 本文は全員分がつながっているので、同じテンプレートの 2 通目からは内容を決められない
+            if let catalog, case .parsed(let p) = TemplateEngine.parse(item, catalog: catalog),
+               !seenTemplates.insert(p.template.id).inserted {
+                outcomes.append(await failOne(item, part: part, templateId: p.template.id,
+                                              reason: .ambiguousBatch(items.count)))
+                continue
+            }
+            outcomes.append(await executeOne(item, part: part))
+        }
+        let notable = outcomes.first { o in
+            switch o {
+            case .ignored, .duplicate: return false
+            default: return true
+            }
+        }
+        return notable ?? outcomes.first ?? .ignored
+    }
+
+    /// 取込ログを失敗として残す（重複なら何もしない）
+    private func failOne(_ mail: MailInput, part: String?, templateId: String?, reason: ParseFailure) async -> ImportOutcome {
+        let hash = MailHasher.hash(mail, part: part)
+        do {
+            if try await store.rawMailExists(contentHash: hash) { return .duplicate }
+        } catch {
+            return .failed(reason: .storeError("\(error)"))
+        }
+        let raw = RawMail(id: makeId(), sender: mail.sender, subject: mail.subject, body: mail.body,
+                          receivedAt: mail.receivedAt, contentHash: hash, result: .failed)
+        return await saveFailure(raw, templateId: templateId, reason: reason)
+    }
+
+    private func executeOne(_ mail: MailInput, part: String?) async -> ImportOutcome {
+        let hash = MailHasher.hash(mail, part: part)
         do {
             if try await store.rawMailExists(contentHash: hash) { return .duplicate }
         } catch {
@@ -67,6 +115,9 @@ public struct ImportUseCase: Sendable {
 
         let parsed: ParsedMail
         switch TemplateEngine.parse(mail, catalog: catalog) {
+        case .notApplicable:
+            raw.result = .ignored
+            return await saveIgnored(raw)
         case .ignored(let templateId):
             raw.result = .ignored
             raw.templateId = templateId
