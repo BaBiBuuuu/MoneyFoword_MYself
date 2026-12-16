@@ -27,6 +27,7 @@ struct RootTabView: View {
         .sheet(item: $router.sheet) { route in
             NavigationStack { RouteView(route: route) }
         }
+        .tint(Theme.brand)
     }
 }
 

@@ -39,36 +39,48 @@ struct HomeView: View {
 
     private var availableCard: some View {
         let money = data.availableMoney
-        return CardBox(tint: Theme.money) {
-            CardTitle(text: "使えるお金", systemImage: "wallet.pass")
+        let negative = money.available < 0
+        return CardBox(gradient: negative ? Theme.heroGradientNegative : Theme.heroGradient) {
+            HStack {
+                Label("使えるお金", systemImage: "wallet.pass.fill")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                if negative {
+                    Text("足りません")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 8).padding(.vertical, 2)
+                        .background(.white.opacity(0.25), in: Capsule())
+                }
+            }
             Text(money.available.yen)
-                .font(.system(size: 36, weight: .bold, design: .rounded))
+                .font(.system(size: 40, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(money.available < 0 ? Color.red : Color.primary)
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 16) { bankTotal(money); cardTotal(money) }
                 VStack(alignment: .leading, spacing: 4) { bankTotal(money); cardTotal(money) }
             }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+            .font(.footnote.weight(.medium))
             if money.cards.total != 0 {
                 Text("引落予定のうち 確定 \(money.cards.confirmed.yen) ／ 未確定 \(money.cards.unconfirmed.yen)")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .opacity(0.85)
             }
-            Divider()
             NavigationLink { NetWorthView() } label: {
                 HStack {
                     Label("資産の推移", systemImage: "chart.line.uptrend.xyaxis")
                     Spacer()
-                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+                    Image(systemName: "chevron.right").font(.footnote)
                 }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.white.opacity(0.2), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
-            .font(.subheadline)
+            .font(.subheadline.weight(.semibold))
         }
+        .foregroundStyle(.white)
+        .shadow(color: Color(red: 0.93, green: 0.27, blue: 0.47).opacity(0.3), radius: 10, y: 4)
         .accessibilityElement(children: .contain)
     }
 
@@ -88,7 +100,7 @@ struct HomeView: View {
         let overall = data.budgetStatuses(month).first(where: \.isOverall)
         return CardBox {
             HStack(alignment: .firstTextBaseline) {
-                CardTitle(text: "今月の支出", systemImage: "cart")
+                CardTitle(text: "今月の支出", systemImage: "cart.fill", color: .blue)
                 Spacer()
                 if let o = overall {
                     Text("予算 \(o.budget.amount.yen)").font(.footnote).foregroundStyle(.secondary)
@@ -110,9 +122,11 @@ struct HomeView: View {
                 }
                 .font(.footnote)
             }
-            Label("収入 \(summary.income.yen)", systemImage: "arrow.down.circle")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down.circle.fill").foregroundStyle(Theme.income)
+                Text("収入 \(summary.income.yen)").foregroundStyle(.secondary)
+            }
+            .font(.footnote)
         }
     }
 
@@ -122,7 +136,7 @@ struct HomeView: View {
         let items = Array(data.summary(data.currentMonth).breakdown.prefix(5))
         if let top = items.first, top.amount > 0 {
             CardBox {
-                CardTitle(text: "使い道", systemImage: "chart.bar")
+                CardTitle(text: "使い道", systemImage: "chart.bar.fill", color: .purple)
                 ForEach(items, id: \.categoryId) { item in
                     let look = data.look(category: item.categoryId)
                     HStack(spacing: 10) {
@@ -147,7 +161,7 @@ struct HomeView: View {
     @ViewBuilder private var attentionCard: some View {
         if !data.inbox.isEmpty || !data.needsInput.isEmpty {
             CardBox(tint: .orange) {
-                CardTitle(text: "確認が必要", systemImage: "exclamationmark.circle")
+                CardTitle(text: "確認が必要", systemImage: "exclamationmark", color: .orange)
                 if !data.inbox.isEmpty {
                     attentionRow("未解析のメール", count: data.inbox.count) { router.open(.inbox) }
                 }
@@ -174,22 +188,24 @@ struct HomeView: View {
 
     private var accountsCard: some View {
         CardBox {
-            CardTitle(text: "口座とカード", systemImage: "building.columns")
-            ForEach(data.banks) { a in
-                accountRow(name: a.name, icon: "building.columns", amount: data.balance(a))
+            CardTitle(text: "口座とカード", systemImage: "building.columns.fill", color: .green)
+            ForEach(Array(data.banks.enumerated()), id: \.element.id) { i, a in
+                accountRow(name: a.name, look: Look(icon: "building.columns.fill", color: Theme.accountColor(i, isCard: false)),
+                           amount: data.balance(a))
             }
-            ForEach(data.cards) { c in
+            ForEach(Array(data.cards.enumerated()), id: \.element.id) { i, c in
                 NavigationLink { CardBillsView(cardId: c.id) } label: {
-                    accountRow(name: c.name, icon: "creditcard", amount: -data.scheduled(c).total, chevron: true)
+                    accountRow(name: c.name, look: Look(icon: "creditcard.fill", color: Theme.accountColor(i, isCard: true)),
+                               amount: -data.scheduled(c).total, chevron: true)
                 }
                 .buttonStyle(.plain)
             }
         }
     }
 
-    private func accountRow(name: String, icon: String, amount: Yen, chevron: Bool = false) -> some View {
+    private func accountRow(name: String, look: Look, amount: Yen, chevron: Bool = false) -> some View {
         HStack(spacing: 10) {
-            IconBadge(look: Look(icon: icon, color: Theme.money), size: 28)
+            IconBadge(look: look, size: 28)
             Text(name).lineLimit(1)
             Spacer()
             Text(amount.yen)
@@ -207,7 +223,7 @@ struct HomeView: View {
     private var recentCard: some View {
         let recent: [LedgerTransaction] = Array(data.transactions.sorted { $0.createdAt > $1.createdAt }.prefix(5))
         return CardBox {
-            CardTitle(text: "最近の取引", systemImage: "clock")
+            CardTitle(text: "最近の取引", systemImage: "clock.fill", color: .teal)
             if recent.isEmpty {
                 Text("まだ取引がありません。「その他 → 取込の設定」からショートカットを設定してください。")
                     .font(.footnote)

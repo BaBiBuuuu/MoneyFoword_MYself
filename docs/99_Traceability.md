@@ -83,7 +83,7 @@ flowchart LR
 | FR-BAL-11 | 資産の推移 | MVP | UR-04 | C-09, C-01 | IFC-09 | DD-BIL-03, DD-UI-11 | UT-116 | なし | ST-25 |
 | FR-BAL-12 | カードの締め日・引落日 | MVP | UR-04 | C-06, C-16, C-05, C-01, C-12 | IFC-03, IFC-06 | DD-DOM-10, DD-TPL-02, DD-BLD-02, DD-MNT-01, DD-DAT-01, DD-UI-05 | UT-110, UT-122, UT-124 | IT-019〜021 | ST-23 |
 | FR-BAL-13 | 請求ごとの表示 | MVP | UR-04 | C-09, C-01 | IFC-09 | DD-BIL-01, DD-BIL-02, DD-UI-10 | UT-108, UT-111, UT-112 | IT-021 | ST-24 |
-| FR-BAL-14 | 請求額の入力と事前通知 | MVP | UR-04 | C-20, C-07, C-03, C-01 | IFC-03, IFC-10 | DD-UPD-01, DD-REC-04, DD-IMP-01, DD-UI-10 | UT-117, UT-118, UT-120 | IT-021 | ST-24 |
+| FR-BAL-14 | 請求額の入力と事前通知 | MVP | UR-04 | C-20, C-07, C-03, C-01 | IFC-03, IFC-10 | DD-BIL-02, DD-UPD-01, DD-REC-04, DD-IMP-01, DD-UI-10 | UT-117, UT-118, UT-120, UT-131 | IT-021 | ST-24, ST-29 |
 | FR-BAL-15 | メールで届かなかった分 | MVP | UR-04 | C-20, C-01 | IFC-03 | DD-UPD-01, DD-UI-10 | UT-118, UT-119 | なし | ST-24 |
 | FR-BAL-16 | 使えるお金 | MVP | UR-04 | C-09, C-01 | IFC-09 | DD-BIL-02, DD-BIL-03, DD-UI-02 | UT-114, UT-115 | IT-021 | ST-25 |
 | FR-REC-01 | 請求額の照合 | v1 | UR-04 | C-09, C-03, C-11 | IFC-04 | 対象外 | 対象外 | 対象外 | 対象外 |

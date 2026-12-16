@@ -203,6 +203,12 @@ public enum CardBillCalculator {
         }
         let current = BillingSchedule.period(containing: now, billing: billing, calendar: calendar)
         if periods[current.dueMonth] == nil { periods[current.dueMonth] = current }
+        // 締め済みで引落前の請求は、記録がなくても出す（使い始める前の利用分の請求額を入れられるように）
+        for k in 1...max(billing.paymentMonthOffset + 1, 1) {
+            let p = BillingSchedule.period(dueMonth: current.dueMonth.adding(months: -k), billing: billing, calendar: calendar)
+            let dayAfterDue = calendar.date(byAdding: .day, value: 1, to: p.dueDate) ?? p.dueDate
+            if now >= p.end && now < dayAfterDue && periods[p.dueMonth] == nil { periods[p.dueMonth] = p }
+        }
 
         return periods.values
             .filter { p in from.map { p.dueMonth >= $0 } ?? true }

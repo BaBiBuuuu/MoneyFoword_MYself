@@ -9,7 +9,10 @@ struct CardRow: View {
     var body: some View {
         let s = data.scheduled(card)
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 10) {
+                IconBadge(look: Look(icon: "creditcard.fill",
+                                     color: Theme.accountColor(data.cards.firstIndex { $0.id == card.id } ?? 0, isCard: true)),
+                          size: 30)
                 Text(card.name).font(.headline)
                 Spacer()
                 Text("引落予定 \(s.total.yen)").monospacedDigit()
@@ -114,6 +117,10 @@ private struct BillRows: View {
         if !bill.payments.isEmpty && bill.spent != bill.amount {
             LabeledContent("メールで届いた利用の合計", value: bill.spent.yen)
                 .font(.caption)
+        }
+        if bill.status == .closed && bill.spent == 0 && bill.payments.isEmpty {
+            Text("この期間の利用はアプリにありません。カード会社の明細の請求額を「確定した請求額を入れる」から入れてください。")
+                .font(.caption).foregroundStyle(.secondary)
         }
         if bill.status == .missing {
             Text("引落予定日を過ぎましたが、引き落としの記録がありません。請求額を入れると引落の記録を作ります。")

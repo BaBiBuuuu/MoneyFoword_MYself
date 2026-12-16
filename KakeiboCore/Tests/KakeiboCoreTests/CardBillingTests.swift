@@ -105,12 +105,37 @@ final class CardBillingTests: XCTestCase {
         let later = CardBillCalculator.bills(card: olive, transactions: spends(), now: jst("2027-01-27 00:00"), calendar: cal)
         XCTAssertEqual(later[0].status, .missing)
         XCTAssertEqual(CardBillCalculator.bills(card: olive, transactions: spends(), now: jst("2027-01-26 23:59"), calendar: cal)[0].status, .closed)
-        // 支出がなくても今の期間は出す
+        // 支出がなくても今の期間と、締め済みで引落前の期間は出す
         let empty = CardBillCalculator.bills(card: olive, transactions: [], now: jst("2027-01-10 09:00"), calendar: cal)
-        XCTAssertEqual(empty.map(\.id), [ym(2027, 2)])
-        XCTAssertEqual(empty[0].amount, 0)
+        XCTAssertEqual(empty.map(\.id), [ym(2027, 1), ym(2027, 2)])
+        XCTAssertEqual(empty.map(\.amount), [0, 0])
+        XCTAssertEqual(empty[0].status, .closed)
         // 締め日のないカードは請求を作らない
         XCTAssertTrue(CardBillCalculator.bills(card: Fixtures.oliveCard, transactions: spends(), now: jst("2027-01-10"), calendar: cal).isEmpty)
+    }
+
+    func test_UT131_記録のない締め済みの請求も引落日まで出す() {
+        // 12 月から使い始めた: 11 月利用分（12/26 引落）は記録がなくても出し、請求額を入れられる
+        let dec = CardBillCalculator.bills(card: olive, transactions: [], now: jst("2026-12-17 09:00"), calendar: cal)
+        XCTAssertEqual(dec.map(\.id), [ym(2026, 12), ym(2027, 1)])
+        XCTAssertEqual(dec[0].status, .closed)
+        XCTAssertEqual(dec[0].debitDate, jst("2026-12-26"))
+        // 引落日を過ぎたら、記録がなければ出さない
+        let after = CardBillCalculator.bills(card: olive, transactions: [], now: jst("2026-12-27 00:00"), calendar: cal)
+        XCTAssertEqual(after.map(\.id), [ym(2027, 1)])
+        // 請求額を入れると確定になる
+        let pay = tx(.cardPayment, 48_000, at: "2026-12-26", status: .scheduled, account: Fixtures.bank.id,
+                     transfer: Fixtures.oliveCard.id)
+        let set = CardBillCalculator.bills(card: olive, transactions: [pay], now: jst("2026-12-17 09:00"), calendar: cal)
+        XCTAssertEqual(set[0].status, .confirmed)
+        XCTAssertEqual(set[0].amount, 48_000)
+        let s = CardBillCalculator.scheduled(card: olive, anchor: nil, transactions: [pay], now: jst("2026-12-17 09:00"), calendar: cal)
+        XCTAssertEqual(s, ScheduledDebit(confirmed: 48_000, unconfirmed: 0))
+        // 翌々月払いは、締め済みの 2 回分を出す（12/17 なら 11 月利用分 1/4 引落。10 月利用分 12/4 は過ぎた）
+        let j = CardBillCalculator.bills(card: jre, transactions: [], now: jst("2026-12-17 09:00"), calendar: cal)
+        XCTAssertEqual(j.map(\.id), [ym(2027, 1), ym(2027, 2)])
+        let j2 = CardBillCalculator.bills(card: jre, transactions: [], now: jst("2026-12-03 09:00"), calendar: cal)
+        XCTAssertEqual(j2.map(\.id), [ym(2026, 12), ym(2027, 1), ym(2027, 2)])
     }
 
     func test_UT112_引落と結びつくと確定_反映後は引落済み() {

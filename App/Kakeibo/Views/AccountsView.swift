@@ -16,7 +16,10 @@ struct AccountsView: View {
                 }
                 ForEach(data.banks) { a in
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack {
+                        HStack(spacing: 10) {
+                            IconBadge(look: Look(icon: "building.columns.fill",
+                                                 color: Theme.accountColor(data.banks.firstIndex { $0.id == a.id } ?? 0, isCard: false)),
+                                      size: 30)
                             Text(a.name).font(.headline)
                             Spacer()
                             Text(data.balance(a).yen).monospacedDigit()

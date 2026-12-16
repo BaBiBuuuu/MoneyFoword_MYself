@@ -3,13 +3,30 @@ import KakeiboCore
 
 /// DD-UI-13 見た目の共通部品（色・アイコン・カード）
 ///
-/// 色はシステムの色（ダークモードで自動で変わる）だけを使う（NFR-06）。
+/// 色はシステムの色（ダークモードで自動で変わる）を使う（NFR-06）。
 /// 色だけで意味を伝えず、名前・金額の文字を必ず並べる。
 enum Theme {
     /// 使えるお金
     static let money = Color.teal
     /// 収入
     static let income = Color.green
+    /// アプリの基本色（ボタン・タブ）
+    static let brand = Color.orange
+
+    /// 使えるお金の枠のグラデーション
+    static let heroGradient = LinearGradient(colors: [Color(red: 1.0, green: 0.55, blue: 0.25), Color(red: 0.93, green: 0.27, blue: 0.47)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing)
+    /// マイナスのときのグラデーション
+    static let heroGradientNegative = LinearGradient(colors: [Color(red: 0.55, green: 0.2, blue: 0.3), Color(red: 0.85, green: 0.15, blue: 0.2)],
+                                                     startPoint: .topLeading, endPoint: .bottomTrailing)
+
+    /// 口座ごとの色（並び順で決める）
+    static func accountColor(_ index: Int, isCard: Bool) -> Color {
+        let banks: [Color] = [.blue, .green, .teal, .indigo, .cyan]
+        let cards: [Color] = [.pink, .purple, .orange, .red, .brown]
+        let pool = isCard ? cards : banks
+        return pool[abs(index) % pool.count]
+    }
 
     /// 予算の消化率の色（80% で注意、100% で超過）
     static func budgetColor(_ rate: Double) -> Color {
@@ -36,7 +53,11 @@ enum Theme {
         case "communication": return .teal
         case "housing": return .brown
         case "income": return .green
-        case "cash", "tax", "insurance", "other", "uncategorized": return .gray
+        case "cash": return .green
+        case "tax": return .brown
+        case "insurance": return .teal
+        case "other": return .indigo
+        case "uncategorized": return .gray
         default:
             let pool: [Color] = [.orange, .blue, .purple, .pink, .mint, .indigo, .cyan, .brown]
             return pool[abs(sortOrder) % pool.count]
@@ -76,17 +97,17 @@ extension LedgerData {
     }
 }
 
-/// 丸の中のアイコン
+/// 色で塗った丸の中の白いアイコン
 struct IconBadge: View {
     let look: Look
     var size: CGFloat = 34
 
     var body: some View {
         Image(systemName: look.icon)
-            .font(.system(size: size * 0.45, weight: .medium))
-            .foregroundStyle(look.color)
+            .font(.system(size: size * 0.45, weight: .semibold))
+            .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(look.color.opacity(0.16), in: Circle())
+            .background(look.color.gradient, in: Circle())
             .accessibilityHidden(true)
     }
 }
@@ -110,13 +131,15 @@ struct RateBar: View {
     }
 }
 
-/// 角の丸い枠。tint を渡すと、その色をうすく敷く
+/// 角の丸い枠。tint を渡すとその色をうすく敷き、gradient を渡すとグラデーションを敷く
 struct CardBox<Content: View>: View {
     let tint: Color?
+    let gradient: LinearGradient?
     let content: Content
 
-    init(tint: Color? = nil, @ViewBuilder content: () -> Content) {
+    init(tint: Color? = nil, gradient: LinearGradient? = nil, @ViewBuilder content: () -> Content) {
         self.tint = tint
+        self.gradient = gradient
         self.content = content()
     }
 
@@ -128,21 +151,35 @@ struct CardBox<Content: View>: View {
     }
 
     private var background: AnyShapeStyle {
+        if let gradient { return AnyShapeStyle(gradient) }
         if let tint { return AnyShapeStyle(tint.opacity(0.14)) }
         return AnyShapeStyle(Color(.secondarySystemGroupedBackground))
     }
 }
 
-/// 枠の見出し
+/// 枠の見出し。color を渡すと、アイコンをその色の四角に入れる
 struct CardTitle: View {
     let text: String
     var systemImage: String?
+    var color: Color?
 
     var body: some View {
-        Group {
-            if let systemImage { Label(text, systemImage: systemImage) } else { Text(text) }
+        HStack(spacing: 8) {
+            if let systemImage {
+                if let color {
+                    Image(systemName: systemImage)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: systemImage).accessibilityHidden(true)
+                }
+            }
+            Text(text)
         }
         .font(.subheadline.weight(.semibold))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(color == nil ? Color.secondary : Color.primary)
     }
 }
