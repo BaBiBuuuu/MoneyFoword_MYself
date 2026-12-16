@@ -157,7 +157,6 @@ final class ParsingTests: XCTestCase {
             switch TemplateEngine.parse(s.mailInput, catalog: Fixtures.catalog) {
             case .parsed(let p): got = "parsed:" + p.template.id
             case .ignored(let id): got = "ignored:" + id
-            case .notApplicable: got = "notApplicable"
             case .failed(let id, let r): got = "failed:\(id ?? "-"):\(r)"
             }
             XCTAssertEqual(got, expected[s.id], s.id)
@@ -170,7 +169,7 @@ final class ParsingTests: XCTestCase {
         let p = Fixtures.parsed(Fixtures.sample("smbc-card-usage"))
         XCTAssertEqual(p.amount, 500)
         XCTAssertEqual(p.occurredAt, jst("2026-12-14 08:15"))
-        XCTAssertEqual(p.fields["merchant"], "モバイルPASMOチャージ(買物)")
+        XCTAssertEqual(p.fields["merchant"], "モバイルPASMOチャージ")
         XCTAssertEqual(p.fields["cardName"], "Olive/クレジット")
         XCTAssertEqual(p.issuer.key, "smbc-card")
     }
@@ -182,9 +181,34 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(p.occurredAt, jst("2026-12-14 12:15"))
     }
 
-    func test_UT021_未登録の差出人は対象外() {
-        let m = Fixtures.mail(sender: "news@example.com", subject: "ご利用のお知らせ", body: "x")
-        XCTAssertEqual(TemplateEngine.parse(m, catalog: Fixtures.catalog), .notApplicable)
+    func test_UT021_差出人で決まらなければ件名と本文で選ぶ() {
+        // 連絡先の名前だけが渡っても、件名・本文の条件と項目の抽出で発信元を決める
+        var named = Fixtures.sample("smbc-card-usage")
+        named.sender = "Olive"
+        let p = Fixtures.parsed(named)
+        XCTAssertEqual(p.template.id, "smbc-card-usage")
+        XCTAssertEqual(p.issuer.key, "smbc-card")
+        XCTAssertEqual(p.amount, 500)
+        // 「取込しない」テンプレートも同じように選ぶ
+        var threshold = Fixtures.sample("smbc-card-threshold")
+        threshold.sender = "三井住友カード"
+        XCTAssertEqual(TemplateEngine.parse(threshold, catalog: Fixtures.catalog), .ignored(templateId: "smbc-card-threshold"))
+        // 件名が合っても項目が取れなければ、その理由で失敗
+        let broken = Fixtures.mail(sender: "Olive", body: "x")
+        guard case .failed(let id, .missingField) = TemplateEngine.parse(broken, catalog: Fixtures.catalog), id == "smbc-card-usage" else {
+            return XCTFail()
+        }
+        // どれにも合わなければ、差出人を添えて失敗（未解析トレイに入る）
+        let other = Fixtures.mail(sender: "news@example.com", subject: "キャンペーンのお知らせ", body: "x")
+        XCTAssertEqual(TemplateEngine.parse(other, catalog: Fixtures.catalog),
+                       .failed(templateId: nil, reason: .unknownSender("news@example.com")))
+    }
+
+    func test_UT126_店名の後ろの利用区分を外す() {
+        let body = "Olive/クレジットについてカードの利用内容をお知らせします。\nご利用日時:2026/12/16 18:25\nTEST MART TOKYO\n(買物) 2,480円\n本メールは通知です。"
+        let p = Fixtures.parsed(Fixtures.mail(body: body))
+        XCTAssertEqual(p.fields["merchant"], "TEST MART TOKYO")
+        XCTAssertEqual(p.amount, 2_480)
     }
 
     func test_UT022_登録済みの差出人で件名が合わなければ失敗() {

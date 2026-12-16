@@ -5,7 +5,7 @@
 | 文書番号 | TRC-001 |
 | 更新日 | 2026-12-16 |
 | 反映済みの段階 | SRS-001 1.3、SAD-001 1.3、SDD-001 1.2、ソース（SDD 13 章）、UT-001、IT-001、ST-001（項目のみ） |
-| 未反映の段階 | ST の実施結果（実機） |
+| 未反映の段階 | ST の実施結果（実機）。UT-125・126 などの CI の結果 |
 
 各段階が終わるたびに右の列を埋める。「なし」はその段階の試験項目がないもの（ほかの段階で確かめる）、「対象外」は今回のサイクル（MVP）で作らないもの。DD からソースへの対応は SDD 13 章にある。
 
@@ -15,7 +15,7 @@ flowchart LR
     REQ --> C["C / IFC<br/>SAD ✓"]
     C --> DD["DD<br/>SDD ✓"]
     DD --> SRC["ソース ✓<br/>SDD 13 章"]
-    DD --> UT["UT ✓<br/>124 件合格"]
+    DD --> UT["UT ✓<br/>126 件（2 件は CI 待ち）"]
     C --> IT["IT ✓<br/>21 件合格"]
     REQ --> ST["ST 項目 ✓<br/>26 件・結果は実機で"]
 ```
@@ -26,10 +26,10 @@ flowchart LR
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | FR-IMP-01 | 取込の App Intent | MVP | UR-01 | C-02, C-03 | IFC-01 | DD-INT-01, DD-IMP-01 | UT-062 | IT-007 | ST-03 |
 | FR-IMP-02 | 画面を開かず結果を返す | MVP | UR-01 | C-02, C-03 | IFC-01 | DD-INT-01, DD-IMP-03 | UT-062 | IT-007 | ST-03 |
-| FR-IMP-03 | 取込ログの保存 | MVP | UR-01 | C-03, C-12 | IFC-03 | DD-IMP-01, DD-DOM-07 | UT-062 | IT-007 | なし |
+| FR-IMP-03 | 取込ログの保存 | MVP | UR-01 | C-03, C-12 | IFC-03 | DD-IMP-01, DD-DOM-07 | UT-062, UT-074 | IT-007 | なし |
 | FR-IMP-04 | ハッシュで重複判定 | MVP | UR-01 | C-03, C-14 | IFC-03 | DD-HSH-01, DD-HSH-02, DD-IMP-01 | UT-027, UT-028, UT-063, UT-077 | IT-007 | ST-05 |
-| FR-IMP-05 | テンプレートの選択 | MVP | UR-01, UR-06 | C-04, C-05 | IFC-02 | DD-PAR-02, DD-PAR-03 | UT-008, UT-015, UT-018, UT-021, UT-074 | なし | なし |
-| FR-IMP-06 | 項目の抽出と取引生成 | MVP | UR-01 | C-04, C-06 | IFC-02 | DD-PAR-04, DD-PAR-05, DD-BLD-01 | UT-009〜011, UT-013, UT-019, UT-029 | なし | ST-03 |
+| FR-IMP-05 | テンプレートの選択 | MVP | UR-01, UR-06 | C-04, C-05 | IFC-02 | DD-PAR-02, DD-PAR-03, DD-PAR-07 | UT-008, UT-015, UT-018, UT-021, UT-074, UT-125 | なし | なし |
+| FR-IMP-06 | 項目の抽出と取引生成 | MVP | UR-01 | C-04, C-06 | IFC-02 | DD-PAR-04, DD-PAR-05, DD-BLD-01 | UT-009〜011, UT-013, UT-019, UT-029, UT-125, UT-126 | なし | ST-03 |
 | FR-IMP-07 | 失敗は未解析トレイへ | MVP | UR-01 | C-03 | IFC-02, IFC-03 | DD-PAR-04, DD-PAR-06 | UT-012, UT-022, UT-024, UT-067, UT-068, UT-073 | IT-009 | ST-05 |
 | FR-IMP-08 | 初期 8 種のテンプレート | MVP | UR-01, UR-06 | C-05 | IFC-06 | DD-TPL-05 | UT-014, UT-018 | IT-016 | なし |
 | FR-IMP-09 | Olive の店名不明 | MVP | UR-01 | C-04, C-06 | IFC-02 | DD-BLD-01, DD-TPL-05 | UT-031 | なし | なし |

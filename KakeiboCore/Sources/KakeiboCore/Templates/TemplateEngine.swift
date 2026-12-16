@@ -4,6 +4,8 @@ import Foundation
 public enum ParseFailure: Error, Equatable, Sendable, CustomStringConvertible {
     /// 登録済みの差出人だが、件名・本文に合うテンプレートがない
     case noTemplateForSubject
+    /// 差出人が発信元に当たらず、件名・本文でも決まらない（連絡先の名前だけが渡ったときなど）
+    case unknownSender(String)
     /// 必須項目が取れない
     case missingField(String)
     /// 金額・日付に変換できない
@@ -18,6 +20,7 @@ public enum ParseFailure: Error, Equatable, Sendable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .noTemplateForSubject: return "対応するテンプレートがありません"
+        case .unknownSender(let s): return "差出人（\(s)）から発信元を判別できません"
         case .missingField(let f): return "必要な項目（\(f)）が見つかりません"
         case .invalidValue(let f, let raw): return "項目（\(f)）の値を読めません: \(raw)"
         case .catalogUnavailable: return "テンプレートを読み込めていません"
@@ -47,7 +50,6 @@ public struct ParsedMail: Equatable, Sendable {
 public enum ParseOutcome: Equatable, Sendable {
     case parsed(ParsedMail)
     case ignored(templateId: String)
-    case notApplicable
     case failed(templateId: String?, reason: ParseFailure)
 }
 
@@ -58,11 +60,29 @@ public enum TemplateEngine {
         let subject = TextNormalizer.normalize(mail.subject)
         let body = TextNormalizer.normalize(mail.body)
 
-        guard let selected = select(address: address, subject: subject, body: body, catalog: catalog) else {
-            return catalog.isRegisteredSender(address)
-                ? .failed(templateId: nil, reason: .noTemplateForSubject)
-                : .notApplicable
+        if catalog.isRegisteredSender(address) {
+            guard let selected = select(catalog.templates(forSender: address), subject: subject, body: body).first else {
+                return .failed(templateId: nil, reason: .noTemplateForSubject)
+            }
+            return parse(mail, using: selected, subject: subject, body: body, catalog: catalog)
         }
+        // DD-PAR-07 差出人で決まらないとき（ショートカットに連絡先の名前だけが渡るなど）は、
+        // 件名・本文の条件に合うテンプレートを順に試し、最初に解析できたものを使う
+        var firstFailure: ParseOutcome?
+        for candidate in select(catalog.templates, subject: subject, body: body) {
+            let outcome = parse(mail, using: candidate, subject: subject, body: body, catalog: catalog)
+            if case .failed = outcome {
+                if firstFailure == nil { firstFailure = outcome }
+                continue
+            }
+            return outcome
+        }
+        return firstFailure ?? .failed(templateId: nil, reason: .unknownSender(address))
+    }
+
+    /// 選んだテンプレートで 1 通を解析する
+    static func parse(_ mail: MailInput, using selected: CompiledTemplate, subject: String, body: String,
+                      catalog: TemplateCatalog) -> ParseOutcome {
         let t = selected.template
         if t.action == .ignore { return .ignored(templateId: t.id) }
         guard let record = t.record, let issuer = catalog.issuer(key: t.issuer) else {
@@ -122,16 +142,15 @@ public enum TemplateEngine {
             scheduledDate: dates["scheduledDate"], redebitDate: dates["redebitDate"], mail: mail))
     }
 
-    /// DD-PAR-03 テンプレートの選択
-    static func select(address: String, subject: String, body: String, catalog: TemplateCatalog) -> CompiledTemplate? {
-        for c in catalog.templates(forSender: address) {
+    /// DD-PAR-03 テンプレートの選択（件名・本文の条件に合うものを、並び順のまま返す）
+    static func select(_ candidates: [CompiledTemplate], subject: String, body: String) -> [CompiledTemplate] {
+        candidates.filter { c in
             let m = c.template.match
             if let any = m.subjectContains, !any.isEmpty,
-               !any.contains(where: { subject.contains(TextNormalizer.normalize($0)) }) { continue }
-            if let ex = m.subjectExcludes, ex.contains(where: { subject.contains(TextNormalizer.normalize($0)) }) { continue }
-            if let all = m.bodyContains, !all.allSatisfy({ body.contains(TextNormalizer.normalize($0)) }) { continue }
-            return c
+               !any.contains(where: { subject.contains(TextNormalizer.normalize($0)) }) { return false }
+            if let ex = m.subjectExcludes, ex.contains(where: { subject.contains(TextNormalizer.normalize($0)) }) { return false }
+            if let all = m.bodyContains, !all.allSatisfy({ body.contains(TextNormalizer.normalize($0)) }) { return false }
+            return true
         }
-        return nil
     }
 }

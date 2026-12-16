@@ -25,8 +25,8 @@ final class ImportTests: XCTestCase {
         let outcome = await useCase().execute(Fixtures.sample("smbc-card-usage"))
         guard case .recorded(let id, let summary, let needsInput) = outcome else { return XCTFail("\(outcome)") }
         XCTAssertFalse(needsInput)
-        XCTAssertEqual(summary, "Olive/クレジット 500円 モバイルPASMOチャージ(買物)")
-        XCTAssertEqual(outcome.message, "記録しました: Olive/クレジット 500円 モバイルPASMOチャージ(買物)")
+        XCTAssertEqual(summary, "Olive/クレジット 500円 モバイルPASMOチャージ")
+        XCTAssertEqual(outcome.message, "記録しました: Olive/クレジット 500円 モバイルPASMOチャージ")
         let t = try await store.transaction(id: id)
         XCTAssertEqual(t?.amount, 500)
         XCTAssertNotNil(t?.rawMailId)
@@ -38,7 +38,7 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(accounts.map(\.name), ["Olive/クレジット"])
         let notices = await notifier.recorded
         XCTAssertEqual(notices, [RecordedNotice(transactionId: id, title: "Olive/クレジット",
-                                                body: "500円 モバイルPASMOチャージ(買物) → 未分類", needsInput: false)])
+                                                body: "500円 モバイルPASMOチャージ → 未分類", needsInput: false)])
         let commits = await store.commitCount
         XCTAssertEqual(commits, 1)
     }
@@ -58,7 +58,7 @@ final class ImportTests: XCTestCase {
     func test_UT064_通知の金額を隠す設定() async throws {
         _ = await useCase(showAmount: false).execute(Fixtures.sample("smbc-card-usage"))
         let notices = await notifier.recorded
-        XCTAssertEqual(notices.first?.body, "モバイルPASMOチャージ(買物) → 未分類")
+        XCTAssertEqual(notices.first?.body, "モバイルPASMOチャージ → 未分類")
     }
 
     func test_UT065_振込入金は金額要入力で記録して入力を促す() async throws {
@@ -161,9 +161,35 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(inbox.first?.templateId, "smbc-debit-failed")
     }
 
-    func test_UT074_未登録の差出人は対象外() async throws {
-        let outcome = await useCase().execute(Fixtures.mail(sender: "news@example.com", body: "x"))
-        XCTAssertEqual(outcome, .ignored)
+    func test_UT074_発信元を判別できないメールは未解析トレイに入れる() async throws {
+        let outcome = await useCase().execute(Fixtures.mail(sender: "news@example.com", subject: "キャンペーンのお知らせ", body: "x"))
+        XCTAssertEqual(outcome, .failed(reason: .unknownSender("news@example.com")))
+        let unparsed = await notifier.unparsed
+        XCTAssertEqual(unparsed.count, 1)
+        let inbox = try await store.rawMails(inboxOnly: true)
+        XCTAssertEqual(inbox.map(\.sender), ["news@example.com"])
+    }
+
+    func test_UT125_差出人が連絡先の名前だけでも記録する() async throws {
+        // ショートカットの「差出人」に、メールアドレスでなく連絡先の名前が入る場合（架空の値）
+        let body = """
+        テスト 様
+        Ｏｌｉｖｅ／クレジットについてカードの利用内容をお知らせします。
+        ご利用内容
+        ご利用日時：2026/12/16 18:25
+        TEST MART TOKYO
+        （買物） 2,480円
+        本メールはカードご利用の承認照会に基づく通知です。
+        """
+        let outcome = await useCase().execute(Fixtures.mail(sender: "Olive", body: body, at: jst("2026-12-16 18:26")))
+        guard case .recorded(let id, let summary, _) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(summary, "Olive/クレジット 2,480円 TEST MART TOKYO")
+        let t = try await store.transaction(id: id)
+        XCTAssertEqual(t?.amount, 2_480)
+        XCTAssertEqual(t?.merchant, "TEST MART TOKYO")
+        XCTAssertEqual(t?.occurredAt, jst("2026-12-16 18:25"))
+        let raw = try await store.rawMail(id: t!.rawMailId!)
+        XCTAssertEqual(raw?.templateId, "smbc-card-usage")
         let unparsed = await notifier.unparsed
         XCTAssertTrue(unparsed.isEmpty)
     }

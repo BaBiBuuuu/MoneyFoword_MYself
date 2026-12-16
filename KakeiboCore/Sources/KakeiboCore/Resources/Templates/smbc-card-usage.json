@@ -1,6 +1,6 @@
 {
   "id": "smbc-card-usage",
-  "version": 1,
+  "version": 2,
   "issuer": "smbc-card",
   "match": {
     "senders": ["statement@vpass.ne.jp"],
@@ -20,7 +20,7 @@
   "fields": {
     "cardName": { "regex": "([^\\n。]+?)についてカードの利用内容" },
     "datetime": { "regex": "ご利用日時\\s*:\\s*(\\d{4}/\\d{1,2}/\\d{1,2} \\d{1,2}:\\d{2})", "formats": ["yyyy/M/d H:mm"], "required": true },
-    "merchant": { "regex": "ご利用日時\\s*:[^\\n]*\\n([\\s\\S]{1,80}?)\\s*(-?[\\d,]+)円[ \\t]*$", "group": 1, "joinLines": true },
-    "amount": { "regex": "ご利用日時\\s*:[^\\n]*\\n([\\s\\S]{1,80}?)\\s*(-?[\\d,]+)円[ \\t]*$", "group": 2, "required": true }
+    "merchant": { "regex": "ご利用日時\\s*:[^\\n]*\\n([\\s\\S]{1,80}?)\\s*(?:\\(買\\s*物\\)\\s*)?(-?[\\d,]+)円[ \\t]*$", "group": 1, "joinLines": true },
+    "amount": { "regex": "ご利用日時\\s*:[^\\n]*\\n([\\s\\S]{1,80}?)\\s*(?:\\(買\\s*物\\)\\s*)?(-?[\\d,]+)円[ \\t]*$", "group": 2, "required": true }
   }
 }

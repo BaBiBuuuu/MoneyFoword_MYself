@@ -24,7 +24,7 @@ final class BuilderReconcileTests: XCTestCase {
         XCTAssertEqual(t.type, .cardSpend)
         XCTAssertEqual(t.status, .confirmed)
         XCTAssertEqual(t.amount, 500)
-        XCTAssertEqual(t.merchant, "モバイルPASMOチャージ(買物)")
+        XCTAssertEqual(t.merchant, "モバイルPASMOチャージ")
         XCTAssertFalse(t.merchantNeedsInput)
         XCTAssertEqual(t.occurredAt, jst("2026-12-14 08:15"))
         XCTAssertEqual(t.effectiveAt, jst("2026-12-14 08:17:41"))

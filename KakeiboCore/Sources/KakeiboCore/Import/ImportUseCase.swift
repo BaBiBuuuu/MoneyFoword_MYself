@@ -67,9 +67,6 @@ public struct ImportUseCase: Sendable {
 
         let parsed: ParsedMail
         switch TemplateEngine.parse(mail, catalog: catalog) {
-        case .notApplicable:
-            raw.result = .ignored
-            return await saveIgnored(raw)
         case .ignored(let templateId):
             raw.result = .ignored
             raw.templateId = templateId

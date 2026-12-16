@@ -16,6 +16,7 @@
 | 1.0 | 2026-12-15 | 初版 |
 | 1.1 | 2026-12-15 | 実装に合わせた修正: 取込ログの `hash` を `contentHash` に改名。`LedgerStore` に `anchors`・`rawMails`・`rawMailsWithBody` を追加し、`latestAnchor` を拡張メソッドに。`ChangeSet` に `upsertCategories`・`deleteAnchorIds`。口座引落は内容名を店名にし、店名の入力を促すのはカード支出だけ（DD-BLD-01）。画面は `LedgerData` で必要な範囲だけ読み、取引の絞り込みは保存先で行う（DD-DAT-02。IT-017 で全件の読込が 3 秒かかったため）。MVP では `AppShortcutsProvider` に登録しない（DD-INT-01）。13 章のソースを実際のファイルに合わせた。タグの名前の変更・削除（`ChangeSet.deleteTagIds`）を追加 |
 | 1.2 | 2026-12-16 | SRS 1.3 の追加分を設計した: カードの締め日・引落日（DD-DOM-10）、請求の期間・金額・状態と使えるお金・資産の推移（DD-BIL-01〜03、8.10〜8.12 節）、手入力の請求額と事前通知の照合（DD-REC-04）、請求額の入力とメールで届かなかった分（DD-UPD-01）、締め日の初期値とデータの消去（DD-MNT-01）、スキーマ版 2（DD-DAT-01）、画面 DD-UI-10〜12。`UpdateError` は画面に出す文言を持つ（`LocalizedError`） |
+| 1.3 | 2026-12-16 | 実機の不具合への対応: 差出人で発信元が決まらないときは件名・本文で選ぶ（DD-PAR-03, DD-PAR-07、`notApplicable` を廃止し `unknownSender` を追加）。`smbc-card-usage` の店名から利用区分「(買物)」を外す |
 
 ---
 
@@ -267,7 +268,9 @@ flowchart TD
     IN --> N2["DD-PAR-02 差出人アドレスの取り出し"]
     N1 & N2 --> M["DD-PAR-03 テンプレートの選択<br/>差出人 → 件名 → 本文の条件<br/>priority の大きい順"]
     M -- 一致なし --> REG{"差出人は登録済みの<br/>発信元？"}
-    REG -- いいえ --> NA["notApplicable（対象外）"]
+    REG -- いいえ --> FB["DD-PAR-07 件名・本文で<br/>全テンプレートから選び、順に解析"]
+    FB -- 解析できた --> OK
+    FB -- どれも合わない --> F0["failed（unknownSender）"]
     REG -- はい --> F1["failed（テンプレートなし）"]
     M -- "action = ignore" --> IG["ignored（対象外）"]
     M -- "action = record" --> X["DD-PAR-04 項目の抽出"]
@@ -283,11 +286,11 @@ flowchart TD
 public enum ParseOutcome: Equatable, Sendable {
     case parsed(ParsedMail)
     case ignored(templateId: String)
-    case notApplicable
     case failed(templateId: String?, reason: ParseFailure)
 }
 public enum ParseFailure: Equatable, Sendable {
     case noTemplateForSubject          // 登録済みの差出人だが件名が合わない
+    case unknownSender(String)         // 差出人が発信元に当たらず、件名・本文でも決まらない
     case missingField(String)          // 必須項目が取れない
     case invalidValue(field: String, raw: String)  // 金額・日付に変換できない
 }
@@ -413,7 +416,8 @@ public struct ParsedMail: Equatable, Sendable {
 1. 差出人アドレス（DD-PAR-02）を `match.senders` に含むテンプレートを集める。
 2. `priority` の大きい順、同じなら `id` の辞書順に並べる。
 3. 件名・本文の条件をすべて満たす最初の 1 つを選ぶ。
-4. なければ、差出人がいずれかの発信元（DD-TPL-02）の `senders` に含まれるなら `failed(nil, .noTemplateForSubject)`、含まれなければ `notApplicable`。
+4. なければ、差出人がいずれかの発信元（DD-TPL-02）の `senders` に含まれるなら `failed(nil, .noTemplateForSubject)`。
+5. DD-PAR-07 差出人がどの発信元の `senders` にも含まれないとき（ショートカットの「差出人」に連絡先の名前だけが入る場合など）は、全テンプレートを 2. の順に並べ、件名・本文の条件を満たすものを順に解析する。最初に `parsed` か `ignored` になったものを結果とする。すべて `failed` なら最初の `failed` を、条件を満たすものが 1 つもなければ `failed(nil, .unknownSender(差出人))` を返す。どちらも未解析トレイに入り、差出人が見える。
 
 ### 4.8 DD-TPL-02 発信元 `issuers.json`
 
@@ -454,7 +458,7 @@ public struct ParsedMail: Equatable, Sendable {
 
 | No. | ファイル | 確認 | 一致条件 | 主な項目と正規表現 |
 | --- | --- | --- | --- | --- |
-| 1 | `smbc-card-usage.json` | 実メール | 差出人 `statement@vpass.ne.jp`、件名に `ご利用のお知らせ` | `cardName`: `([^\n。]+?)についてカードの利用内容`<br/>`datetime`: `ご利用日時:\s*(\d{4}/\d{1,2}/\d{1,2} \d{1,2}:\d{2})`（書式 `yyyy/M/d H:mm`）<br/>`merchant`（group 1）と `amount`（group 2）: `ご利用日時:[^\n]*\n([\s\S]{1,80}?)\s*(-?[\d,]+)円`（`joinLines`） |
+| 1 | `smbc-card-usage.json` | 実メール | 差出人 `statement@vpass.ne.jp`、件名に `ご利用のお知らせ` | `cardName`: `([^\n。]+?)についてカードの利用内容`<br/>`datetime`: `ご利用日時:\s*(\d{4}/\d{1,2}/\d{1,2} \d{1,2}:\d{2})`（書式 `yyyy/M/d H:mm`）<br/>`merchant`（group 1）と `amount`（group 2）: `ご利用日時:[^\n]*\n([\s\S]{1,80}?)\s*(?:\(買\s*物\)\s*)?(-?[\d,]+)円`（`joinLines`。金額の前の利用区分「(買物)」は店名に含めない） |
 | 2 | `smbc-card-threshold.json` | 実メール | 同じ差出人、件名に `一定金額到達` | `action: ignore`。取込ログ用に `cumulativeAmount`: `([\d,]+)円\s*\n?\((\d{4}/\d{1,2}/\d{1,2})時点\)` を持つ（v1 の FR-REC-03 で使う） |
 | 3 | `smbc-deposit.json` | 実メール | 差出人 `smbc_service@dn.smbc.co.jp`、件名に `振込入金のお知らせ` | `type: deposit`、`amountRequired: false`、`defaultMerchant: 振込入金`、`defaultCategory: income.other`。実メールには金額がないが、将来載ったときのため `amount`: `(?:お?振込金額|ご?入金金額|金額):\s*(-?[\d,]+)円` を持つ |
 | 4 | `jre-card-sokuho.json` | 仮 | 差出人 `viewcard@mail.viewsnet.jp`、件名に `速報` | `status: provisional`、`datetime`: `ご?利用日時:\s*(\d{4}/\d{1,2}/\d{1,2} \d{1,2}:\d{2})`、`amount`: `ご?利用金額:\s*(-?[\d,]+)円`、`cardName`: `カード名称?:\s*([^\n]+)`、`defaultMerchant: JRE CARD（速報）` |
@@ -678,7 +682,7 @@ flowchart TD
     H --> D{"store.rawMailExists(hash)"}
     D -- ある --> DUP(["duplicate を返す（何も保存しない）"])
     D -- ない --> P["outcome = TemplateEngine.parse（DD-PAR-06）"]
-    P -- notApplicable / ignored --> IG["取込ログ（ignored）を commit"] --> RIG(["ignored を返す"])
+    P -- ignored --> IG["取込ログ（ignored）を commit"] --> RIG(["ignored を返す"])
     P -- failed --> FL["取込ログ（failed・理由）を commit<br/>notifyUnparsed"] --> RF(["failed を返す"])
     P -- parsed --> B["plan = TransactionBuilder.build（DD-BLD-01）"]
     B -- insert --> CS["ChangeSet = 取込ログ（success）＋取引＋口座"]
@@ -706,7 +710,7 @@ flowchart TD
 
 | ケース | 文字列の例 |
 | --- | --- |
-| `recorded(summary)` | `記録しました: Olive/クレジット 100円 モバイルPASMOチャージ(買物)` |
+| `recorded(summary)` | `記録しました: Olive/クレジット 100円 モバイルPASMOチャージ` |
 | `recorded`（要入力あり） | `記録しました（金額を入力してください）: 三井住友銀行 振込入金` |
 | `reconciled(summary)` | `確定しました: JRE CARD 980円 ○○` |
 | `debitFailed(summary)` | `引落未済を記録しました: 三井住友銀行 52,000円 ミツイスミトモカード（再引落 1/5）` |
@@ -965,6 +969,7 @@ struct ImportMailIntent: AppIntent {
 | DD-PAR-04 | C-04 | FR-IMP-06, FR-IMP-07, FR-IMP-11 | `Templates/ValueParsers.swift`（`FieldExtractor`） |
 | DD-PAR-05 | C-04 | FR-IMP-06, BR-14 | `Templates/ValueParsers.swift` |
 | DD-PAR-06 | C-04 | FR-IMP-05〜07 | `Templates/TemplateEngine.swift` |
+| DD-PAR-07 | C-04 | FR-IMP-05 | `Templates/TemplateEngine.swift` |
 | DD-TPL-01, 02 | C-05 | FR-TPL-01, FR-IMP-15 | `Templates/MailTemplate.swift`（`Issuer` を含む）、`Resources/Templates/issuers.json` |
 | DD-TPL-03, 04 | C-05 | FR-TPL-01, FR-TPL-02, NFR-11 | `Templates/TemplateCatalog.swift` |
 | DD-TPL-05 | C-05 | FR-IMP-08〜10, FR-IMP-19, FR-IMP-20 | `Resources/Templates/*.json`、見本 `Resources/Samples/samples.json`・`Templates/SampleMails.swift` |
