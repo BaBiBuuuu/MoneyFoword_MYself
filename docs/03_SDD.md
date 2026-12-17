@@ -3,7 +3,7 @@
 | 項目 | 内容 |
 | --- | --- |
 | 文書番号 | SDD-001 |
-| 版 | 1.6 |
+| 版 | 1.7 |
 | 作成日 | 2026-12-15 |
 | 上流 | [01_SRS.md](01_SRS.md)（SRS-001 1.3）、[02_SAD.md](02_SAD.md)（SAD-001 1.3） |
 | 範囲 | MVP のコンポーネント（SAD 4.3 節で MVP のもの）。v1・EXT のものは扱わない |
@@ -20,6 +20,7 @@
 | 1.4 | 2026-12-16 | 作者の要望（画面が文字だけで寂しい）を反映した: 見た目の共通部品（DD-UI-13）を追加し、ホーム（DD-UI-02）を枠ごとの表示に、家計簿（DD-UI-03）と予算（DD-UI-04）にカテゴリの色とアイコンを付けた |
 | 1.5 | 2026-12-17 | 作者の要望を反映した: 記録のない締め済みの請求も引落予定日まで出す（DD-BIL-02）。画面をもっと色鮮やかに（DD-UI-13: 使えるお金のグラデーション、塗りつぶしの丸いアイコン、見出しの色、口座ごとの色、アプリの基本色を橙） |
 | 1.6 | 2026-12-17 | 実機の不具合を反映した: もう一度読む（DD-IMP-05）、ショートカットからの呼び出しの記録（DD-INT-02）、取り込んだメールの画面（DD-UI-14）、口座をまとめる（DD-UPD-04） |
+| 1.7 | 2026-12-17 | ショートカットの引数をすべて省略できるようにした（DD-INT-01）。空の値でショートカットが止まり、アプリまで届かないのを防ぐ |
 
 ---
 
@@ -939,19 +940,23 @@ sequenceDiagram
 struct ImportMailIntent: AppIntent {
     static let title: LocalizedStringResource = "利用通知を取り込む"
     static let openAppWhenRun = false
-    @Parameter(title: "本文") var body: String
-    @Parameter(title: "件名") var subject: String
-    @Parameter(title: "差出人") var sender: String
-    @Parameter(title: "受信日時") var receivedAt: Date
+    @Parameter(title: "本文") var body: String?
+    @Parameter(title: "件名") var subject: String?
+    @Parameter(title: "差出人") var sender: String?
+    @Parameter(title: "受信日時") var receivedAt: Date?
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
-        let outcome = await AppEnvironment.shared.importService.importMail(
-            MailInput(body: body, subject: subject, sender: sender, receivedAt: receivedAt))
+        let now = Date()
+        let mail = MailInput(body: body ?? "", subject: subject ?? "", sender: sender ?? "", receivedAt: receivedAt ?? now)
+        let logId = ImportLog.begin(mail, at: now)          // DD-INT-02
+        await AppEnvironment.shared.prepare()
+        let outcome = await AppEnvironment.shared.importService.importMail(mail)
+        ImportLog.finish(logId, message: outcome.message)
         return .result(value: outcome.message)
     }
 }
 ```
 
-`perform` は KakeiboCore の失敗を例外にしない（AD-09）。MVP では `AppShortcutsProvider` に登録しない（引数が必須のインテントを登録すると Siri の言い回しの定義が要るため）。アクションはショートカット App の「Kakeibo」から選べる。
+`perform` は KakeiboCore の失敗を例外にしない（AD-09）。引数はすべて省略できる（1.7）。必須にすると、メールの本文や件名が空のときショートカットが入力を求めて止まり、アプリが呼ばれないため記録も残らない。空のときは空文字・今の時刻で取り込む。MVP では `AppShortcutsProvider` に登録しない（引数が必須のインテントを登録すると Siri の言い回しの定義が要るため）。アクションはショートカット App の「Kakeibo」から選べる。
 
 ### 12.7 DD-NTF-01 `UserNotificationNotifier`
 
