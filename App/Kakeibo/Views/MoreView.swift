@@ -167,7 +167,7 @@ struct NotificationSettingsView: View {
             Section(footer: Text("最後の書き出しから 30 日たつと通知します。")) {
                 Toggle("バックアップのリマインダー", isOn: $reminder)
             }
-            Section(footer: Text("期間を過ぎた元メールは本文だけ消します。重複の判定には影響しません。")) {
+            Section(footer: Text("期間を過ぎた元メールは本文だけ消します。記録しなかったメール（対象外・未解析）は、あとで読み直せるように期間を過ぎても残します。重複の判定には影響しません。")) {
                 Picker("元メールの本文を残す期間", selection: $retention) {
                     Text("30 日").tag(30)
                     Text("90 日").tag(90)

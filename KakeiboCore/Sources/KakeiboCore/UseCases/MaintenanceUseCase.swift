@@ -23,11 +23,15 @@ public struct MaintenanceUseCase: Sendable {
     }
 
     /// 元メール本文の削除（DR-04）。消した件数を返す
+    ///
+    /// 記録しなかったメール（対象外・未解析で、まだ読み直し・処理をしていないもの）は、
+    /// あとで「もう一度読む」ために期間を過ぎても本文を残す
     @discardableResult
     public func purgeRawBodies(retentionDays: Int) async throws -> Int {
         guard retentionDays > 0 else { return 0 }
         guard let limit = clock.calendar.date(byAdding: .day, value: -retentionDays, to: clock.now) else { return 0 }
         let targets = try await store.rawMailsWithBody(receivedBefore: limit)
+            .filter { $0.result == .success || $0.isResolved }
         guard !targets.isEmpty else { return 0 }
         var c = ChangeSet()
         c.upsertRawMails = targets.map { var r = $0; r.body = nil; return r }

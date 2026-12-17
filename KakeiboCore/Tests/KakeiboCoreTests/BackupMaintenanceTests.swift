@@ -102,6 +102,32 @@ final class BackupMaintenanceTests: XCTestCase {
         XCTAssertEqual(e?.body, "本文")
     }
 
+    func test_UT134_記録しなかったメールの本文は期間を過ぎても残す() async throws {
+        let store = InMemoryLedgerStore()
+        let ignored = RawMail(sender: "a", subject: "ignored", body: "本文", receivedAt: jst("2026-01-10 09:00"), contentHash: "i", result: .ignored)
+        let failed = RawMail(sender: "a", subject: "failed", body: "本文", receivedAt: jst("2026-01-10 09:00"), contentHash: "f", result: .failed)
+        let reread = RawMail(sender: "a", subject: "reread", body: "本文", receivedAt: jst("2026-01-10 09:00"), contentHash: "r",
+                             result: .ignored, isResolved: true)
+        let success = RawMail(sender: "a", subject: "success", body: "本文", receivedAt: jst("2026-01-10 09:00"), contentHash: "s", result: .success)
+        var c = ChangeSet()
+        c.upsertRawMails = [ignored, failed, reread, success]
+        try await store.commit(c)
+        let m = MaintenanceUseCase(store: store, notifier: SilentNotifier(), clock: FixedClock(now: now))
+        let n = try await m.purgeRawBodies(retentionDays: 30)
+        XCTAssertEqual(n, 2)
+        let i = try await store.rawMail(id: ignored.id)
+        XCTAssertEqual(i?.body, "本文")
+        let f = try await store.rawMail(id: failed.id)
+        XCTAssertEqual(f?.body, "本文")
+        let r = try await store.rawMail(id: reread.id)
+        XCTAssertNil(r?.body)
+        let s = try await store.rawMail(id: success.id)
+        XCTAssertNil(s?.body)
+        // 2 回目は消すものがない
+        let again = try await m.purgeRawBodies(retentionDays: 30)
+        XCTAssertEqual(again, 0)
+    }
+
     func test_UT103_書き出しのリマインダー() async {
         let notifier = RecordingNotifier()
         let m = MaintenanceUseCase(store: InMemoryLedgerStore(), notifier: notifier, clock: FixedClock(now: now))

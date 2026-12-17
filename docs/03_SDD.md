@@ -3,7 +3,7 @@
 | 項目 | 内容 |
 | --- | --- |
 | 文書番号 | SDD-001 |
-| 版 | 1.7 |
+| 版 | 1.8 |
 | 作成日 | 2026-12-15 |
 | 上流 | [01_SRS.md](01_SRS.md)（SRS-001 1.3）、[02_SAD.md](02_SAD.md)（SAD-001 1.3） |
 | 範囲 | MVP のコンポーネント（SAD 4.3 節で MVP のもの）。v1・EXT のものは扱わない |
@@ -21,6 +21,7 @@
 | 1.5 | 2026-12-17 | 作者の要望を反映した: 記録のない締め済みの請求も引落予定日まで出す（DD-BIL-02）。画面をもっと色鮮やかに（DD-UI-13: 使えるお金のグラデーション、塗りつぶしの丸いアイコン、見出しの色、口座ごとの色、アプリの基本色を橙） |
 | 1.6 | 2026-12-17 | 実機の不具合を反映した: もう一度読む（DD-IMP-05）、ショートカットからの呼び出しの記録（DD-INT-02）、取り込んだメールの画面（DD-UI-14）、口座をまとめる（DD-UPD-04） |
 | 1.7 | 2026-12-17 | ショートカットの引数をすべて省略できるようにした（DD-INT-01）。空の値でショートカットが止まり、アプリまで届かないのを防ぐ |
+| 1.8 | 2026-12-17 | 呼び出しの記録にメールの控えを残し、そこから読み直せるようにした（DD-INT-02・DD-UI-14）。記録しなかったメールの本文は保持日数を過ぎても消さない（DD-MNT-01） |
 
 ---
 
@@ -858,7 +859,7 @@ flowchart TD
 
 | 処理 | 内容 | いつ |
 | --- | --- | --- |
-| `purgeRawBodies()` | `rawMailRetentionDays > 0` のとき、`receivedAt < now − 日数` で `body != nil` の取込ログの `body` を `nil` にする（DR-04） | アプリが前面に来たとき |
+| `purgeRawBodies()` | `rawMailRetentionDays > 0` のとき、`receivedAt < now − 日数` で `body != nil` の取込ログのうち、記録したもの（`success`）か処理済み（`isResolved`）の `body` を `nil` にする。記録しなかったメールは残す（DR-04） | アプリが前面に来たとき |
 | `rescheduleBackupReminder(lastExportAt:firstLaunchAt:)` | 有効なら `(lastExportAt ?? firstLaunchAt) + 30 日` に予約（過去ならその 1 時間後）、無効なら取消（FR-BAK-04） | 起動時、書き出し後、設定の変更時 |
 | `fillCardBillingDefaults(issuers:)` | 締め日のないカードのうち、発信元に `defaultBilling` があるものにそれを入れる（FR-BAL-12）。手で決めたものは変えない | 起動時（`AppEnvironment.prepare`） |
 | `reset(.transactions)` | 全データを読み、口座・カテゴリ・タグ・予算だけを残して `replaceAll` する（FR-BAK-05） | 「データを消す」画面 |
@@ -998,7 +999,7 @@ struct ImportMailIntent: AppIntent {
 | DD-UI-11 | `NetWorthView`（UI-01） | 月末ごとの「銀行の合計」と「使えるお金」の折れ線（2 系列、凡例と最後の点に名前、点を選ぶと値を出す）と、月ごとの値の表。開いたときに、12 か月前より前の最新の基準点より後の取引（基準点のない銀行・締め日のないカードがあれば全件）を保存先から読み、別スレッドで計算する | DD-BIL-03 |
 | DD-UI-12 | `ResetDataView`（UI-05） | 「取引を消す」「すべて消す」。確認ダイアログで元に戻せないことを示す | DD-MNT-01 |
 | DD-UI-13 | `Theme`・`IconBadge`・`RateBar`・`CardBox`（見た目の共通部品） | 大項目の色は初期カテゴリの `key` で固定し（未分類だけ灰色）、ユーザーが作ったものは並び順で決める。カテゴリのない種別（振替・カード代金・入金）は種別のアイコン。アイコンは色で塗った丸に白い記号。口座は並び順で色を決める（銀行は青系、カードは赤系）。使えるお金の枠は橙から桃色のグラデーション（マイナスなら暗い赤と「足りません」の表示）。枠の見出しは色の付いた四角のアイコン。アプリの基本色（ボタン・タブ）は橙。予算の棒は 80% で橙、100% で赤。色だけで意味を伝えず名前と金額を必ず並べる（NFR-06）。取引の 1 行（`TransactionRow`）と口座の行の先頭に丸いアイコンを付ける | — |
-| DD-UI-14 | `ImportHistoryView`・`RawMailDetailView`（UI-05） | その他 → 取り込んだメール。ショートカットからの呼び出し（DD-INT-02。結果がなければ「途中で止まりました」）と、受け取ったメールの一覧（新しい順。記録した・対象外・未解析・処理済み）。メールを開くと差出人・件名・本文。対象外・未解析なら「もう一度読む」（DD-IMP-05）。口座の編集（DD-UI-05）に「ほかの口座にまとめる」（DD-UPD-04） | DD-IMP-05, DD-UPD-04 |
+| DD-UI-14 | `ImportHistoryView`・`RawMailDetailView`（UI-05） | その他 → 取り込んだメール。ショートカットからの呼び出し（DD-INT-02。結果がなければ「途中で止まりました」。開くと控えのメールと「もう一度読む」。控えを `importMail` に渡し、重複はハッシュで防ぐ）と、受け取ったメールの一覧（新しい順。記録した・対象外・未解析・処理済み）。メールを開くと差出人・件名・本文。対象外・未解析なら「もう一度読む」（DD-IMP-05）。口座の編集（DD-UI-05）に「ほかの口座にまとめる」（DD-UPD-04） | DD-IMP-05, DD-UPD-04 |
 
 **サンプルで試す（FR-IMP-17）**: 同梱のサンプル（`Resources/Samples/samples.json`、架空の値）を、メモリ上の `LedgerStore` を使う別の `ImportUseCase` に通し、結果（選ばれたテンプレート、取り出した項目、作られる取引）を表示する。実データには保存しない。
 
@@ -1051,7 +1052,7 @@ struct ImportMailIntent: AppIntent {
 | DD-APP-01, 02 | C-16, C-12 | NFR-02, NFR-09, NFR-12 | `App/Kakeibo/App/KakeiboApp.swift`・`AppEnvironment.swift`、`App/project.yml` |
 | DD-DAT-01〜03 | C-12 | DR-01, DR-05, DR-06, FR-CAT-01 | `App/Kakeibo/Persistence/Entities.swift`・`SwiftDataLedgerStore.swift` |
 | DD-INT-01 | C-02 | FR-IMP-01, 02, IF-01 | `App/Kakeibo/Intents/ImportMailIntent.swift` |
-| DD-INT-02 | C-02 | FR-IMP-24 | `App/Kakeibo/Intents/ImportLog.swift`（呼び出しの最初に UserDefaults へ書き、終わったら結果を書く。最近 50 回。端末の中だけ） |
+| DD-INT-02 | C-02 | FR-IMP-24 | `App/Kakeibo/Intents/ImportLog.swift`（呼び出しの最初に UserDefaults へ書き、終わったら結果を書く。差出人・件名・本文の控えも残す。最近 50 回。端末の中だけ） |
 | DD-NTF-01, 02 | C-11 | FR-NTF-01〜06, FR-IMP-18, FR-BUD-05, FR-BAK-04 | `App/Kakeibo/Notifications/UserNotificationNotifier.swift`・`NotificationResponder.swift` |
 | DD-SET-01 | C-15 | FR-NTF-04, DR-04 | `App/Kakeibo/App/AppEnvironment.swift`（`AppSettings`） |
 | DD-UI-01〜14 | C-01 | UI-01〜08, FR-TRX-*, FR-SUM-*, FR-BUD-*, FR-BAL-*, FR-IMP-14〜17, FR-NTF-07, FR-BAK-*, NFR-06 | `App/Kakeibo/Views/*.swift`（`LedgerData` を含む） |

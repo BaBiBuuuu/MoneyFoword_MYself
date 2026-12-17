@@ -15,18 +15,20 @@ struct ImportHistoryView: View {
                     Text("まだありません").foregroundStyle(.secondary)
                 }
                 ForEach(log) { e in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(Fmt.dateTime(e.calledAt)).font(.caption).foregroundStyle(.secondary)
-                        Text(Self.subjectLine(e.subjects)).lineLimit(2)
-                        Text(e.message ?? "途中で止まりました")
-                            .font(.caption)
-                            .foregroundStyle(e.message == nil ? Color.red : Color.secondary)
+                    NavigationLink { ImportLogDetailView(entry: e) { Task { await reload() } } } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(Fmt.dateTime(e.calledAt)).font(.caption).foregroundStyle(.secondary)
+                            Text(Self.subjectLine(e.subjects)).lineLimit(2)
+                            Text(e.message ?? "途中で止まりました")
+                                .font(.caption)
+                                .foregroundStyle(e.message == nil ? Color.red : Color.secondary)
+                        }
                     }
                 }
             } header: {
                 Text("ショートカットからの呼び出し")
             } footer: {
-                Text("ショートカットがアプリを呼ぶたびに 1 行増えます（最近 50 回）。メールが届いたのにここに行がなければ、ショートカットからアプリまで届いていません。")
+                Text("ショートカットがアプリを呼ぶたびに 1 行増えます（最近 50 回）。届いたメールの控えも残るので、開いて「もう一度読む」を押せます。メールが届いたのにここに行がなければ、ショートカットからアプリまで届いていません。")
             }
 
             Section {
@@ -62,6 +64,67 @@ struct ImportHistoryView: View {
 
     static func subjects(_ raw: RawMail) -> [String] {
         raw.subject.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+}
+
+/// ショートカットからの呼び出し 1 回分の中身。控えのメールをもう一度読める（DD-INT-02）
+private struct ImportLogDetailView: View {
+    let entry: ImportLogEntry
+    var onChange: () -> Void = {}
+    @State private var asking = false
+    @State private var resultMessage: String?
+    @State private var working = false
+
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("呼ばれた日時", value: Fmt.dateTime(entry.calledAt))
+                LabeledContent("受信日時", value: Fmt.dateTime(entry.receivedAt))
+                LabeledContent("本文", value: "\(entry.bodyLength) 文字")
+                Text(entry.message ?? "途中で止まりました")
+                    .font(.footnote)
+                    .foregroundStyle(entry.message == nil ? Color.red : Color.secondary)
+            }
+            if entry.mail != nil {
+                Section(footer: Text("控えのメールを今の読み方でもう一度読みます。もう記録してあるメールは二重になりません。")) {
+                    Button {
+                        asking = true
+                    } label: {
+                        if working { ProgressView() } else { Label("もう一度読む", systemImage: "arrow.clockwise") }
+                    }
+                    .disabled(working)
+                }
+                Section("差出人") { Text(entry.sender ?? "").textSelection(.enabled) }
+                Section("件名") { Text(entry.subject ?? "").textSelection(.enabled) }
+                Section("本文") { Text(entry.body ?? "").font(.footnote).textSelection(.enabled) }
+            } else {
+                Section {
+                    Text("前の版の記録なので、メールの控えはありません。").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("呼び出し")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("このメールをもう一度読みますか？", isPresented: $asking, titleVisibility: .visible) {
+            Button("もう一度読む") { Task { await reread() } }
+            Button("キャンセル", role: .cancel) {}
+        }
+        .alert("結果", isPresented: Binding(get: { resultMessage != nil }, set: { if !$0 { resultMessage = nil } })) {
+            Button("OK") { resultMessage = nil }
+        } message: {
+            Text(resultMessage ?? "")
+        }
+    }
+
+    private func reread() async {
+        guard let mail = entry.mail else { return }
+        working = true
+        await AppEnvironment.shared.prepare()
+        let outcome = await AppEnvironment.shared.importService.importMail(mail)
+        working = false
+        ImportLog.finish(entry.id, message: outcome.message)
+        resultMessage = outcome == .duplicate ? "このメールは、もう取り込んであります。対象外になっていたら「受け取ったメール」から開いて読み直してください" : outcome.message
+        onChange()
     }
 }
 

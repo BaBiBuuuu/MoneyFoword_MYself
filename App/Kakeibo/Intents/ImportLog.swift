@@ -3,7 +3,7 @@ import KakeiboCore
 
 /// DD-INT-02 ショートカットからの呼び出しの記録（FR-IMP-24）
 ///
-/// 取込の前に書くので、途中で止まっても「アプリまで届いた」ことが残る。
+/// 取込の前に書くので、途中で止まっても「アプリまで届いた」ことと、届いたメールそのものが残る。
 /// メールが届いたのにここに行がなければ、ショートカットからアプリまで届いていない。端末の中だけに置く。
 struct ImportLogEntry: Codable, Identifiable, Hashable {
     var id: UUID
@@ -14,6 +14,16 @@ struct ImportLogEntry: Codable, Identifiable, Hashable {
     var bodyLength: Int
     /// 取込の結果。nil は終わる前に止まった
     var message: String?
+    /// 届いたメールそのもの（1.7 から。前の版の行は nil）
+    var sender: String?
+    var subject: String?
+    var body: String?
+
+    /// 控えからメールを組み立てる。控えがなければ nil
+    var mail: MailInput? {
+        guard let body, let subject, let sender else { return nil }
+        return MailInput(body: body, subject: subject, sender: sender, receivedAt: receivedAt)
+    }
 }
 
 enum ImportLog {
@@ -34,7 +44,8 @@ enum ImportLog {
             s.split(whereSeparator: \.isNewline).map { String($0.trimmingCharacters(in: .whitespaces).prefix(80)) }.filter { !$0.isEmpty }
         }
         let entry = ImportLogEntry(id: UUID(), calledAt: now, receivedAt: mail.receivedAt, senders: lines(mail.sender),
-                                   subjects: lines(mail.subject), bodyLength: mail.body.count, message: nil)
+                                   subjects: lines(mail.subject), bodyLength: mail.body.count, message: nil,
+                                   sender: mail.sender, subject: mail.subject, body: mail.body)
         update(defaults) { list in
             list.insert(entry, at: 0)
             if list.count > limit { list.removeLast(list.count - limit) }
