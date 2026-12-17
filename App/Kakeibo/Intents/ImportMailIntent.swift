@@ -29,10 +29,13 @@ struct ImportMailIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let mail = MailInput(body: body, subject: subject, sender: sender, receivedAt: receivedAt)
+        // 何より先に「届いた」ことを書く（DD-INT-02）
+        let logId = ImportLog.begin(mail, at: Date())
         // アプリを一度も開かずに呼ばれても、初期カテゴリを入れてから取り込む
         await AppEnvironment.shared.prepare()
-        let outcome = await AppEnvironment.shared.importService.importMail(
-            MailInput(body: body, subject: subject, sender: sender, receivedAt: receivedAt))
+        let outcome = await AppEnvironment.shared.importService.importMail(mail)
+        ImportLog.finish(logId, message: outcome.message)
         return .result(value: outcome.message)
     }
 }

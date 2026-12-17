@@ -604,6 +604,7 @@ flowchart LR
 | FR-IMP-20, 21 | C-04, C-05 |
 | FR-IMP-22 | C-06, C-03 |
 | FR-IMP-23 | C-03 |
+| FR-IMP-24 | C-02, C-03, C-01 |
 | FR-NTF-01, 04 | C-03, C-11, C-15 |
 | FR-NTF-02, 03, 05, 06 | C-11, C-20, C-01 |
 | FR-NTF-07 | C-01, C-12 |
@@ -620,6 +621,7 @@ flowchart LR
 | FR-BAL-11, 13, 16 | C-09, C-01 |
 | FR-BAL-12 | C-06, C-16, C-05, C-01, C-12 |
 | FR-BAL-14, 15 | C-20, C-07, C-03, C-01 |
+| FR-BAL-17 | C-20, C-01 |
 | FR-REC-01〜03 | C-09, C-03, C-11（v1） |
 | FR-BAK-01〜03 | C-13, C-01, C-12 |
 | FR-BAK-04 | C-16, C-11, C-15 |

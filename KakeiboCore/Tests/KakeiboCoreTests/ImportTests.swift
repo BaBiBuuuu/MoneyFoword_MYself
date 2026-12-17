@@ -203,6 +203,66 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(after.count, 2)
     }
 
+    func test_UT132_記録しなかったメールをもう一度読む() async throws {
+        // 前の版で「対象外」として残った、まとめて渡ったメール（架空の値）
+        let olive = Fixtures.sample("smbc-card-usage")
+        let deposit = Fixtures.sample("smbc-deposit")
+        let batch = MailInput(
+            body: "お知らせの本文です。\n\n" + olive.body + "\n\nセールのご案内です。\n\n" + deposit.body,
+            subject: "お知らせ\n" + olive.subject + "\nセールのご案内\n" + deposit.subject,
+            sender: "news@example.com\nstatement@vpass.ne.jp\nshop@example.jp\nSMBC_service@dn.smbc.co.jp",
+            receivedAt: jst("2026-12-16 18:52"))
+        let old = RawMail(sender: batch.sender, subject: batch.subject, body: batch.body, receivedAt: batch.receivedAt,
+                          contentHash: MailHasher.hash(batch), result: .ignored)
+        var c = ChangeSet()
+        c.upsertRawMails = [old]
+        try await store.commit(c)
+
+        let uc = useCase()
+        let outcome = await uc.reread(rawMailId: old.id)
+        guard case .recorded = outcome else { return XCTFail("\(outcome)") }
+        let txs = try await allTransactions()
+        XCTAssertEqual(Set(txs.map(\.type)), [.cardSpend, .deposit])
+        let reread = try await store.rawMail(id: old.id)
+        XCTAssertEqual(reread?.isResolved, true)
+        XCTAssertEqual(reread?.result, .ignored)
+        // もう一度読んでも二重に記録しない
+        let again = await uc.reread(rawMailId: old.id)
+        XCTAssertEqual(again, .duplicate)
+        let after = try await allTransactions()
+        XCTAssertEqual(after.count, 2)
+
+        // 1 通だけのメール（前の版では対象外）も読み直せる。2 回目は二重にしない
+        let otherBody = olive.body.replacingOccurrences(of: "2026/12/14 08:15", with: "2026/12/17 12:05")
+            .replacingOccurrences(of: " 500円", with: " 1,200円")
+        let single = MailInput(body: otherBody, subject: olive.subject, sender: "Olive", receivedAt: jst("2026-12-17 12:10"))
+        let one = RawMail(sender: single.sender, subject: single.subject, body: single.body, receivedAt: single.receivedAt,
+                          contentHash: MailHasher.hash(single), result: .ignored)
+        var c2 = ChangeSet()
+        c2.upsertRawMails = [one]
+        try await store.commit(c2)
+        let r1 = await uc.reread(rawMailId: one.id)
+        guard case .recorded = r1 else { return XCTFail("\(r1)") }
+        let r2 = await uc.reread(rawMailId: one.id)
+        XCTAssertEqual(r2, .duplicate)
+        let total = try await allTransactions()
+        XCTAssertEqual(total.count, 3)
+
+        // 記録済みのメールと、本文が消えたメールは読めない
+        let recorded = try await store.rawMails(inboxOnly: false).first { $0.result == .success }
+        let ok = try XCTUnwrap(recorded)
+        let r3 = await uc.reread(rawMailId: ok.id)
+        XCTAssertEqual(r3, .failed(reason: .notRereadable))
+        var expired = one
+        expired.id = UUID()
+        expired.body = nil
+        var c3 = ChangeSet()
+        c3.upsertRawMails = [expired]
+        try await store.commit(c3)
+        let r4 = await uc.reread(rawMailId: expired.id)
+        XCTAssertEqual(r4, .failed(reason: .notRereadable))
+    }
+
     func test_UT129_まとめて渡った同じ種類のメールは2通目を未解析トレイに入れる() async throws {
         let olive = Fixtures.sample("smbc-card-usage")
         let batch = MailInput(body: olive.body + "\n\n" + olive.body, subject: olive.subject + "\n" + olive.subject,

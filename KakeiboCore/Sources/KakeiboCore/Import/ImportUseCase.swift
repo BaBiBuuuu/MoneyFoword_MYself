@@ -62,6 +62,28 @@ public struct ImportUseCase: Sendable {
     }
 
     /// DD-IMP-04 まとめて渡ったメールを 1 通ずつ取り込む。結果は、対象外・重複でない最初のもの
+    /// DD-IMP-05 記録しなかった（対象外・未解析）メールを、今の解析でもう一度読む（FR-IMP-24）。
+    /// 元のメールは残して処理済みにする。同じメールを 2 回読んでも二重に記録しない
+    public func reread(rawMailId: UUID) async -> ImportOutcome {
+        let found: RawMail?
+        do { found = try await store.rawMail(id: rawMailId) } catch { return .failed(reason: .storeError("\(error)")) }
+        guard var raw = found, raw.result != .success, let body = raw.body else { return .failed(reason: .notRereadable) }
+        let mail = MailInput(body: body, subject: raw.subject, sender: raw.sender, receivedAt: raw.receivedAt)
+        let part = "reread " + raw.id.uuidString
+        let outcome: ImportOutcome
+        switch MailBatch.split(mail) {
+        case .single: outcome = await executeOne(mail, part: part)
+        case .unsplittable(let count): outcome = await failOne(mail, part: part, templateId: nil, reason: .unsplittableBatch(count))
+        case .items(let items): outcome = await executeBatch(items)
+        }
+        if case .failed(.storeError) = outcome { return outcome }
+        raw.isResolved = true
+        var c = ChangeSet()
+        c.upsertRawMails = [raw]
+        try? await store.commit(c)
+        return outcome
+    }
+
     private func executeBatch(_ items: [MailInput]) async -> ImportOutcome {
         var outcomes: [ImportOutcome] = []
         var seenTemplates = Set<String>()
@@ -296,6 +318,18 @@ public actor ImportService {
         let task = Task<ImportOutcome, Never> {
             _ = await previous?.value
             return await useCase.execute(mail)
+        }
+        last = task
+        return await task.value
+    }
+
+    /// DD-IMP-05 もう一度読む。取込と同じ順番待ちに並べる
+    public func reread(rawMailId: UUID) async -> ImportOutcome {
+        let previous = last
+        let useCase = self.useCase
+        let task = Task<ImportOutcome, Never> {
+            _ = await previous?.value
+            return await useCase.reread(rawMailId: rawMailId)
         }
         last = task
         return await task.value

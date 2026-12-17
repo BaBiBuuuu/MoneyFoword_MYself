@@ -239,6 +239,49 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(saved?.name, "メイン口座")
     }
 
+    func test_UT133_メールで自動で作られたカードを手で作ったカードにまとめる() async throws {
+        // 手で作った Olive（締め日・引落口座あり）と、メールで自動で作られた Olive/クレジット
+        var mine = Account(name: "Olive", kind: .card, debitAccountId: Fixtures.bank.id,
+                           billing: CardBilling(closingDay: 31, paymentMonthOffset: 1, paymentDay: 26), sortOrder: 9)
+        mine.debitLabels = ["ミツイスミトモカード"]
+        let auto = Account(name: "Olive/クレジット", kind: .card, issuerKey: "smbc-card", mailAliases: ["Olive/クレジット"],
+                           debitLabels: ["ミツイスミトモカード", "SMBC"], billing: CardBilling(closingDay: 15, paymentMonthOffset: 1, paymentDay: 10),
+                           sortOrder: 10)
+        var c = ChangeSet()
+        c.upsertAccounts = [mine, auto]
+        try await store.commit(c)
+        let spend = tx(.cardSpend, 500, at: "2026-12-16 11:50", account: auto.id)
+        let pay = tx(.cardPayment, 3_000, at: "2026-12-26", account: Fixtures.bank.id, transfer: auto.id)
+        let other = tx(.cardSpend, 100, at: "2026-12-16 12:00", account: Fixtures.jreCard.id)
+        for t in [spend, pay, other] { try await put(t) }
+
+        try await updater.mergeAccount(sourceId: auto.id, into: mine.id)
+        let accounts = try await store.accounts()
+        let merged = try XCTUnwrap(accounts.first { $0.id == mine.id })
+        XCTAssertEqual(merged.issuerKey, "smbc-card")
+        XCTAssertEqual(merged.mailAliases, ["Olive/クレジット"])
+        XCTAssertEqual(merged.debitLabels, ["ミツイスミトモカード", "SMBC"])
+        XCTAssertEqual(merged.billing, mine.billing)
+        XCTAssertEqual(merged.debitAccountId, Fixtures.bank.id)
+        let old = try XCTUnwrap(accounts.first { $0.id == auto.id })
+        XCTAssertTrue(old.isArchived)
+        XCTAssertTrue(old.mailAliases.isEmpty)
+        let txs = try await store.transactions(.all)
+        XCTAssertEqual(txs.first { $0.id == spend.id }?.accountId, mine.id)
+        XCTAssertEqual(txs.first { $0.id == pay.id }?.transferAccountId, mine.id)
+        XCTAssertEqual(txs.first { $0.id == pay.id }?.accountId, Fixtures.bank.id)
+        XCTAssertEqual(txs.first { $0.id == other.id }?.accountId, Fixtures.jreCard.id)
+        // 次のメールはまとめ先に入る
+        let issuer = try XCTUnwrap(Fixtures.catalog.issuers.first { $0.key == "smbc-card" })
+        let resolved = AccountResolver.resolve(issuer: issuer, cardName: "Olive/クレジット",
+                                               accounts: accounts.filter { $0.id != Fixtures.oliveCard.id }, makeId: { UUID() })
+        XCTAssertEqual(resolved.account.id, mine.id)
+        XCTAssertNil(resolved.changed)
+        // 種類が違う口座、同じ口座にはまとめない
+        do { try await updater.mergeAccount(sourceId: mine.id, into: Fixtures.bank.id); XCTFail() } catch {}
+        do { try await updater.mergeAccount(sourceId: mine.id, into: mine.id); XCTFail() } catch {}
+    }
+
     func test_UT107_タグの名前を変え_消すと取引からも外れる() async throws {
         let a = try await updater.addTag(name: "旅行")
         let b = try await updater.addTag(name: "出張")

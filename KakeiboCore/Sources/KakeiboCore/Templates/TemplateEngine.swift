@@ -20,6 +20,8 @@ public enum ParseFailure: Error, Equatable, Sendable, CustomStringConvertible {
     case noMatchingDebit
     /// 保存に失敗した
     case storeError(String)
+    /// もう一度読めないメール（記録済み、または本文が消えている）
+    case notRereadable
 
     public var description: String {
         switch self {
@@ -32,6 +34,7 @@ public enum ParseFailure: Error, Equatable, Sendable, CustomStringConvertible {
         case .catalogUnavailable: return "テンプレートを読み込めていません"
         case .noMatchingDebit: return "該当する口座引落が見つかりません"
         case .storeError(let m): return "保存に失敗しました: \(m)"
+        case .notRereadable: return "記録済みか、本文が残っていないため、もう一度読めません"
         }
     }
 }

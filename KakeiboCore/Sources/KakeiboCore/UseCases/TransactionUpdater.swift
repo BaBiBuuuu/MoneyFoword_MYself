@@ -265,6 +265,44 @@ public struct TransactionUpdater: Sendable {
         try await store.commit(c)
     }
 
+    /// DD-UPD-04 口座を別の口座にまとめる（FR-BAL-17）。
+    /// 取引・引落口座の指定・メール上の名前・発信元をまとめ先に移し、元の口座はアーカイブする。
+    /// まとめ先に締め日・引落口座がなければ元の口座のものを使う。残高の補正は移さない
+    public func mergeAccount(sourceId: UUID, into targetId: UUID) async throws {
+        guard sourceId != targetId else { throw UpdateError.invalid("同じ口座にはまとめられません") }
+        let accounts = try await store.accounts()
+        guard var source = accounts.first(where: { $0.id == sourceId }),
+              var target = accounts.first(where: { $0.id == targetId }) else { throw UpdateError.notFound }
+        guard source.kind == target.kind else { throw UpdateError.invalid("銀行とカードはまとめられません") }
+        func union(_ a: [String], _ b: [String]) -> [String] {
+            var out = a
+            for x in b where !out.contains(where: { TextNormalizer.key($0) == TextNormalizer.key(x) }) { out.append(x) }
+            return out
+        }
+        target.issuerKey = target.issuerKey ?? source.issuerKey
+        target.mailAliases = union(target.mailAliases, source.mailAliases)
+        target.debitLabels = union(target.debitLabels, source.debitLabels)
+        target.billing = target.billing ?? source.billing
+        target.debitAccountId = target.debitAccountId ?? source.debitAccountId
+        target.isArchived = false
+        source.mailAliases = []
+        source.isArchived = true
+        var c = ChangeSet()
+        c.upsertAccounts = [target, source] + accounts.filter { $0.debitAccountId == sourceId && $0.id != targetId }.map {
+            var a = $0
+            a.debitAccountId = targetId
+            return a
+        }
+        c.upsertTransactions = try await store.transactions(.all).filter { $0.involves(sourceId) }.map {
+            var t = $0
+            if t.accountId == sourceId { t.accountId = targetId }
+            if t.transferAccountId == sourceId { t.transferAccountId = targetId }
+            t.updatedAt = clock.now
+            return t
+        }
+        try await store.commit(c)
+    }
+
     /// 予算の保存・削除
     public func saveBudget(_ budget: Budget) async throws {
         var c = ChangeSet()

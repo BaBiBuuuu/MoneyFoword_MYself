@@ -118,6 +118,9 @@ struct AccountEditView: View {
     @State private var account: Account
     @State private var labels: String
     @State private var aliases: String
+    @State private var mergeTarget: UUID?
+    @State private var confirmingMerge = false
+    @State private var mergeError: String?
 
     init(account: Account) {
         _account = State(initialValue: account)
@@ -145,6 +148,33 @@ struct AccountEditView: View {
             Section(header: Text("メール上の名前"), footer: Text("カードの利用通知に書かれるカード名（例 Olive/クレジット）。1 行に 1 つ。")) {
                 TextEditor(text: $aliases).frame(minHeight: 60)
             }
+            if data.account(account.id) != nil && !mergeCandidates.isEmpty {
+                Section(header: Text("ほかの\(account.kind.displayName)にまとめる"),
+                        footer: Text("同じ口座・カードが 2 つできたときに使います。この\(account.kind.displayName)の取引とメール上の名前をまとめ先に移し、この\(account.kind.displayName)はアーカイブします。")) {
+                    Picker("まとめ先", selection: $mergeTarget) {
+                        Text("選んでください").tag(UUID?.none)
+                        ForEach(mergeCandidates) { a in Text(a.name).tag(Optional(a.id)) }
+                    }
+                    Button("まとめる", role: .destructive) { confirmingMerge = true }
+                        .disabled(mergeTarget == nil)
+                    if let mergeError { Text(mergeError).font(.footnote).foregroundStyle(.red) }
+                }
+            }
+        }
+        .confirmationDialog("「\(account.name)」を「\(mergeTarget.flatMap { data.account($0) }?.name ?? "")」にまとめますか？",
+                            isPresented: $confirmingMerge, titleVisibility: .visible) {
+            Button("まとめる", role: .destructive) {
+                guard let target = mergeTarget else { return }
+                Task {
+                    do {
+                        try await AppEnvironment.shared.updater.mergeAccount(sourceId: account.id, into: target)
+                        dismiss()
+                    } catch { mergeError = error.localizedDescription }
+                }
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("元に戻すときは、まとめ先の取引を一つずつ直す必要があります。")
         }
         .navigationTitle(account.name.isEmpty ? "新しい\(account.kind.displayName)" : account.name)
         .toolbar {
@@ -166,6 +196,10 @@ struct AccountEditView: View {
     }
 
     /// 締め日・引落日（FR-BAL-12）
+    private var mergeCandidates: [Account] {
+        (account.kind == .card ? data.cards : data.banks).filter { $0.id != account.id }
+    }
+
     private var billingSection: some View {
         Section(header: Text("締め日と引落日"),
                 footer: Text("カード会社の明細やアプリで確かめてください。引落日が土日・年末年始なら次の平日にずらします。")) {

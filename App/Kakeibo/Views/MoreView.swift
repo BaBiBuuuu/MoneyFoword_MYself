@@ -12,6 +12,7 @@ struct MoreView: View {
             Section("取込") {
                 NavigationLink("取込の設定") { ImportSettingsView() }
                 NavigationLink("サンプルで試す") { SampleTrialView() }
+                NavigationLink("取り込んだメール") { ImportHistoryView() }
                 NavigationLink { InboxView() } label: {
                     LabeledContent("未解析トレイ", value: "\(data.inbox.count) 件")
                 }
