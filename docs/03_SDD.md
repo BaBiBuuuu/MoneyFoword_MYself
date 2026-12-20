@@ -3,7 +3,7 @@
 | 項目 | 内容 |
 | --- | --- |
 | 文書番号 | SDD-001 |
-| 版 | 1.8 |
+| 版 | 1.9 |
 | 作成日 | 2026-12-15 |
 | 上流 | [01_SRS.md](01_SRS.md)（SRS-001 1.3）、[02_SAD.md](02_SAD.md)（SAD-001 1.3） |
 | 範囲 | MVP のコンポーネント（SAD 4.3 節で MVP のもの）。v1・EXT のものは扱わない |
@@ -22,6 +22,7 @@
 | 1.6 | 2026-12-17 | 実機の不具合を反映した: もう一度読む（DD-IMP-05）、ショートカットからの呼び出しの記録（DD-INT-02）、取り込んだメールの画面（DD-UI-14）、口座をまとめる（DD-UPD-04） |
 | 1.7 | 2026-12-17 | ショートカットの引数をすべて省略できるようにした（DD-INT-01）。空の値でショートカットが止まり、アプリまで届かないのを防ぐ |
 | 1.8 | 2026-12-17 | 呼び出しの記録にメールの控えを残し、そこから読み直せるようにした（DD-INT-02・DD-UI-14）。記録しなかったメールの本文は保持日数を過ぎても消さない（DD-MNT-01） |
+| 1.9 | 2026-12-20 | 転送されたメールを元のメールとして読む（DD-PAR-08、`ForwardedMail`）。転送と元のメールの両方が届いても二重に記録しない（DD-IMP-01） |
 
 ---
 
@@ -269,7 +270,10 @@ classDiagram
 
 ```mermaid
 flowchart TD
-    IN["MailInput"] --> N1["DD-PAR-01 正規化<br/>件名・本文"]
+    IN0["MailInput"] --> FW{"DD-PAR-08<br/>転送されたメール？"}
+    FW -- はい --> UW["元の差出人・件名・本文を取り出す"] --> IN
+    FW -- いいえ --> IN["MailInput"]
+    IN --> N1["DD-PAR-01 正規化<br/>件名・本文"]
     IN --> N2["DD-PAR-02 差出人アドレスの取り出し"]
     N1 & N2 --> M["DD-PAR-03 テンプレートの選択<br/>差出人 → 件名 → 本文の条件<br/>priority の大きい順"]
     M -- 一致なし --> REG{"差出人は登録済みの<br/>発信元？"}
@@ -428,6 +432,31 @@ public struct ParsedMail: Equatable, Sendable {
 3. 件名・本文の条件をすべて満たす最初の 1 つを選ぶ。
 4. なければ、差出人がいずれかの発信元（DD-TPL-02）の `senders` に含まれるなら `failed(nil, .noTemplateForSubject)`。どの発信元にも含まれないメールアドレスなら `notApplicable`。
 5. DD-PAR-07 差出人がメールアドレスでないとき（ショートカットの「差出人」に連絡先の名前だけが入る場合など）は、全テンプレートを 2. の順に並べ、件名・本文の条件を満たすものを順に解析する。最初に `parsed` か `ignored` になったものを結果とする。すべて `failed` なら最初の `failed` を返す。条件を満たすものが 1 つもなければ、件名・本文がどちらも空なら `notApplicable`、そうでなければ `failed(nil, .unknownSender(差出人))` を返す。どちらも未解析トレイに入り、差出人が見える。
+
+### 4.7.1 DD-PAR-08 転送されたメール `ForwardedMail.unwrap(_:) -> MailInput?`（FR-IMP-25）
+
+`TemplateEngine.parse` の最初に呼ぶ。転送でなければ `nil` で、渡されたメールをそのまま解析する。
+
+1. 本文を正規化（DD-PAR-01）し、転送の区切りの行を探す。区切りは「---------- 転送メッセージ ---------」「---------- Forwarded message ---------」「-----Original Message-----」（前後の `-` の数は問わない）と、「転送されたメッセージ:」「Begin forwarded message:」。
+2. 区切りの下の空行を飛ばし、「見出し: 値」の行を空行まで読む。見出しは From・差出人・送信者（差出人）、Subject・件名（件名）、Date・日付・送信日時・Sent・To・宛先・Cc（読み捨て）。1 行に見出しがいくつも並んでいるときは、見出しの前で分ける。
+3. 差出人からメールアドレス（DD-PAR-02）が取れなければ、転送として扱わない。
+4. 件名の行がなければ、転送メールの件名から先頭の「Fwd:」「FW:」「転送:」を外したものを使う。受信日時は転送メールのまま（利用日時は本文から取る）。
+5. 取り出した本文にまた区切りがあれば、3 回まで繰り返して内側のメールを取り出す。
+
+取込ログ（`RawMail`）とハッシュ（DD-HSH-02）は、届いた転送メールのまま残す。
+
+```mermaid
+flowchart LR
+    A["転送メール<br/>差出人: 自分<br/>件名: Fwd: …"] --> B{"区切りの行？"}
+    B -- ない --> N["nil（そのまま解析）"]
+    B -- ある --> C["見出しの行を読む<br/>From / 件名"]
+    C --> D{"差出人にアドレス？"}
+    D -- ない --> N
+    D -- ある --> E["元のメール<br/>差出人・件名・本文"]
+    E --> B
+```
+
+二重の記録を防ぐ（DD-IMP-01）: 取引を新しく作る（`insert`）前に、同じテンプレート・口座・利用日時（分まで）・金額の取引を探す。今のメールが転送なら、見つかれば重複。今のメールが転送でなければ、見つかった取引の元のメールが転送のときだけ重複とする（転送が絡まない同じ金額の買い物 2 回は、今までどおり別の取引）。重複のときは、メールを対象外（理由「転送されたメールと元のメールで、同じ取引がもう記録されています」）として残し、`duplicate` を返す。
 
 ### 4.8 DD-TPL-02 発信元 `issuers.json`
 
@@ -1028,6 +1057,7 @@ struct ImportMailIntent: AppIntent {
 | DD-PAR-05 | C-04 | FR-IMP-06, BR-14 | `Templates/ValueParsers.swift` |
 | DD-PAR-06 | C-04 | FR-IMP-05〜07 | `Templates/TemplateEngine.swift` |
 | DD-PAR-07 | C-04 | FR-IMP-05 | `Templates/TemplateEngine.swift` |
+| DD-PAR-08 | C-04 | FR-IMP-25 | `Templates/ForwardedMail.swift`、`Templates/TemplateEngine.swift`、`Import/ImportUseCase.swift`（`hasSameTransaction`） |
 | DD-TPL-01, 02 | C-05 | FR-TPL-01, FR-IMP-15 | `Templates/MailTemplate.swift`（`Issuer` を含む）、`Resources/Templates/issuers.json` |
 | DD-TPL-03, 04 | C-05 | FR-TPL-01, FR-TPL-02, NFR-11 | `Templates/TemplateCatalog.swift` |
 | DD-TPL-05 | C-05 | FR-IMP-08〜10, FR-IMP-19, FR-IMP-20 | `Resources/Templates/*.json`、見本 `Resources/Samples/samples.json`・`Templates/SampleMails.swift` |

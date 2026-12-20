@@ -166,6 +166,14 @@ public struct ImportUseCase: Sendable {
             var kind = 0 // 0: recorded, 1: reconciled, 2: debitFailed
             switch plan {
             case .insert(let t, let accountChanges):
+                // DD-PAR-08 転送されたメールと元のメールが両方届くことがある。どちらかが転送で、
+                // 同じテンプレート・口座・利用日時（分まで）・金額の取引がすでにあれば、二重にしない
+                if try await hasSameTransaction(t, forwarded: ForwardedMail.unwrap(mail) != nil) {
+                    raw.result = .ignored
+                    raw.failureReason = "転送されたメールと元のメールで、同じ取引がもう記録されています"
+                    if case .failed(let reason) = await saveIgnored(raw) { return .failed(reason: reason) }
+                    return .duplicate
+                }
                 changes.upsertAccounts = accountChanges
                 tx = try await mergeManualCardPayment(t, now: now)
             case .reconcileProvisional(let t, let spec, let accountChanges):
@@ -253,6 +261,24 @@ public struct ImportUseCase: Sendable {
             accountIds: [cardId], types: [.cardPayment]))
         guard let manual = ManualCardPaymentMatcher.match(notice: t, candidates: candidates, calendar: cal) else { return t }
         return ManualCardPaymentMatcher.apply(notice: t, onto: manual, now: now)
+    }
+
+    /// 同じテンプレート・口座・利用日時（分まで）・金額の取引があるか。
+    /// 今のメールが転送でなければ、すでにある取引のほうが転送されたメールから作られたものに限る
+    private func hasSameTransaction(_ t: Transaction, forwarded: Bool) async throws -> Bool {
+        guard let templateId = t.templateId else { return false }
+        let from = t.occurredAt
+        let found = try await store.transactions(TransactionQuery(
+            occurredFrom: from, occurredTo: from.addingTimeInterval(60),
+            accountIds: t.accountId.map { Set([$0]) }, templateIds: [templateId]))
+            .filter { $0.amount == t.amount && $0.id != t.id }
+        if forwarded { return !found.isEmpty }
+        for other in found {
+            guard let rawId = other.rawMailId, let r = try await store.rawMail(id: rawId), let body = r.body else { continue }
+            let m = MailInput(body: body, subject: r.subject, sender: r.sender, receivedAt: r.receivedAt)
+            if ForwardedMail.unwrap(m) != nil { return true }
+        }
+        return false
     }
 
     private func saveIgnored(_ raw: RawMail) async -> ImportOutcome {

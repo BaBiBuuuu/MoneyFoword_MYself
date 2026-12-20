@@ -66,6 +66,8 @@ public enum ParseOutcome: Equatable, Sendable {
 /// DD-PAR-03 / DD-PAR-06 テンプレートエンジン
 public enum TemplateEngine {
     public static func parse(_ mail: MailInput, catalog: TemplateCatalog) -> ParseOutcome {
+        // DD-PAR-08 転送されたメールは、元のメール（差出人・件名・本文）として読む
+        let mail = ForwardedMail.unwrap(mail) ?? mail
         let address = SenderAddress.extract(mail.sender)
         let subject = TextNormalizer.normalize(mail.subject)
         let body = TextNormalizer.normalize(mail.body)

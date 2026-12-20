@@ -230,6 +230,53 @@ final class ParsingTests: XCTestCase {
         XCTAssertNotEqual(MailHasher.hash(one), MailHasher.hash(one, part: "1/2 件名"))
     }
 
+    func test_UT135_転送されたメールは元のメールとして読む() {
+        let at = jst("2026-12-18 10:05")
+        // Gmail の転送（架空の値）。転送した人の差出人は登録外
+        let gmail = MailInput(
+            body: "\n---------- 転送メッセージ ---------\nFrom: 株式会社ビューカード <viewcard@mail.viewsnet.jp>\n"
+                + "Date: 2026年12月18日(金) 9:41\nSubject: 【JRE CARD】ご利用通知（速報）\nTo: <me@example.com>\n\n\n"
+                + "ご利用日時：2026/12/18 09:40:12\nご利用金額：1,000円\n",
+            subject: "Fwd: 【JRE CARD】ご利用通知（速報）", sender: "テスト <me@example.com>", receivedAt: at)
+        let inner = ForwardedMail.unwrap(gmail)
+        XCTAssertEqual(inner?.sender, "株式会社ビューカード <viewcard@mail.viewsnet.jp>")
+        XCTAssertEqual(inner?.subject, "【JRE CARD】ご利用通知(速報)")
+        XCTAssertEqual(inner?.receivedAt, at)
+        let p = Fixtures.parsed(gmail)
+        XCTAssertEqual(p.template.id, "jre-card-sokuho")
+        XCTAssertEqual(p.amount, 1_000)
+        XCTAssertEqual(p.occurredAt, jst("2026-12-18 09:40"))
+
+        // iPhone のメール App の転送。見出しが日本語で、件名の行がなければ転送メールの件名から「Fwd:」を外す
+        let olive = Fixtures.sample("smbc-card-usage")
+        let apple = MailInput(
+            body: "\n\n転送されたメッセージ:\n\n差出人: 三井住友カード <statement@vpass.ne.jp>\n日付: 2026年12月14日 8:17:41 JST\n宛先: me@example.com\n\n"
+                + olive.body,
+            subject: "Fwd: Fwd: " + olive.subject, sender: "me@example.com", receivedAt: at)
+        XCTAssertEqual(ForwardedMail.unwrap(apple)?.subject, olive.subject)
+        let q = Fixtures.parsed(apple)
+        XCTAssertEqual(q.template.id, "smbc-card-usage")
+        XCTAssertEqual(q.amount, 500)
+
+        // 見出しが 1 行に並んでいても分けて読む。転送が重なっていれば内側まで取り出す
+        let oneLine = MailInput(
+            body: "---------- Forwarded message ---------\nFrom: me@example.com Date: 2026/12/18 Subject: Fwd: x To: other@example.com\n\n"
+                + "---------- 転送メッセージ ---------\nFrom: 株式会社ビューカード <viewcard@mail.viewsnet.jp> 日付: 2026年12月18日(金) 9:41 件名: 【JRE CARD】ご利用通知（速報）\n\n"
+                + "ご利用日時：2026/12/18 09:40\nご利用金額：2,345円",
+            subject: "Fwd: Fwd: x", sender: "other@example.com", receivedAt: at)
+        XCTAssertEqual(SenderAddress.extract(ForwardedMail.unwrap(oneLine)?.sender ?? ""), "viewcard@mail.viewsnet.jp")
+        XCTAssertEqual(Fixtures.parsed(oneLine).amount, 2_345)
+
+        // 転送でないメールはそのまま。転送でも元が登録外なら対象外
+        XCTAssertNil(ForwardedMail.unwrap(Fixtures.sample("smbc-card-usage")))
+        let news = MailInput(body: "---------- 転送メッセージ ---------\nFrom: News <news@example.com>\nSubject: セール\n\n本文",
+                             subject: "Fwd: セール", sender: "me@example.com", receivedAt: at)
+        XCTAssertEqual(TemplateEngine.parse(news, catalog: Fixtures.catalog), .notApplicable)
+        // 区切りの下に差出人のアドレスがなければ転送として扱わない
+        let noFrom = MailInput(body: "---------- 転送メッセージ ---------\n本文だけ", subject: "Fwd: x", sender: "me@example.com", receivedAt: at)
+        XCTAssertNil(ForwardedMail.unwrap(noFrom))
+    }
+
     func test_UT126_店名の後ろの利用区分を外す() {
         let body = "Olive/クレジットについてカードの利用内容をお知らせします。\nご利用日時:2026/12/16 18:25\nTEST MART TOKYO\n(買物) 2,480円\n本メールは通知です。"
         let p = Fixtures.parsed(Fixtures.mail(body: body))

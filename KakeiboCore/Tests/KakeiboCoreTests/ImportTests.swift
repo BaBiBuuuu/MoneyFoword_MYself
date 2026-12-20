@@ -132,6 +132,49 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(notices.last?.body, "確定 980円 アトレテスト店")
     }
 
+    func test_UT136_転送されたメールを記録し元のメールと二重にしない() async throws {
+        let uc = useCase()
+        let original = Fixtures.sample("jre-card-sokuho")
+        func forwarded(at: Date) -> MailInput {
+            MailInput(body: "---------- 転送メッセージ ---------\nFrom: 株式会社ビューカード <viewcard@mail.viewsnet.jp>\n"
+                        + "Subject: \(original.subject)\nTo: <me@example.com>\n\n" + original.body,
+                      subject: "Fwd: " + original.subject, sender: "テスト <me@example.com>", receivedAt: at)
+        }
+        // 転送だけが届いたときは記録する
+        let first = await uc.execute(forwarded(at: jst("2026-12-10 19:00")))
+        guard case .recorded(let id, _, _) = first else { return XCTFail("\(first)") }
+        var txs = try await allTransactions()
+        XCTAssertEqual(txs.count, 1)
+        XCTAssertEqual(txs[0].templateId, "jre-card-sokuho")
+        XCTAssertEqual(txs[0].amount, 1_000)
+        // 同じメールを別の時刻にもう一度転送しても、元のメールが届いても二重にしない
+        let again = await uc.execute(forwarded(at: jst("2026-12-10 19:30")))
+        XCTAssertEqual(again, .duplicate)
+        let raws = try await store.rawMails(inboxOnly: false)
+        XCTAssertTrue(raws.contains { $0.result == .ignored && $0.failureReason?.contains("転送") == true })
+        // 転送のあとに元のメールが届いても二重にしない
+        let late = await uc.execute(original)
+        XCTAssertEqual(late, .duplicate)
+        txs = try await allTransactions()
+        XCTAssertEqual(txs.map(\.id), [id])
+    }
+
+    func test_UT137_元のメールのあとに転送が届いても二重にしない() async throws {
+        let uc = useCase()
+        let original = Fixtures.sample("jre-card-sokuho")
+        guard case .recorded = await uc.execute(original) else { return XCTFail() }
+        let fwd = MailInput(body: "転送されたメッセージ:\n\n差出人: 株式会社ビューカード <viewcard@mail.viewsnet.jp>\n件名: \(original.subject)\n\n" + original.body,
+                            subject: "Fwd: " + original.subject, sender: "me@example.com", receivedAt: jst("2026-12-10 21:00"))
+        let outcome = await uc.execute(fwd)
+        XCTAssertEqual(outcome, .duplicate)
+        // 転送が絡まない 2 通目は、今までどおり別の取引として記録する（同じ時刻・金額の買い物が 2 回あることもある）
+        var second = original
+        second.receivedAt = jst("2026-12-10 21:30")
+        guard case .recorded = await uc.execute(second) else { return XCTFail() }
+        let txs = try await allTransactions()
+        XCTAssertEqual(txs.count, 2)
+    }
+
     func test_UT071_速報がなければ確報を新しく記録する() async throws {
         let outcome = await useCase().execute(Fixtures.sample("jre-card-kakuho"))
         guard case .recorded = outcome else { return XCTFail("\(outcome)") }

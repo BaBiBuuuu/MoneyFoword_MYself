@@ -48,6 +48,7 @@ flowchart LR
 | FR-IMP-22 | 口座の自動作成 | MVP | UR-01, UR-06 | C-06, C-03 | IFC-03 | DD-BLD-02 | UT-029, UT-030 | なし | ST-03 |
 | FR-IMP-23 | まとめて渡ったメール | MVP | UR-01 | C-03 | IFC-01 | DD-IMP-04 | UT-127〜130 | なし | ST-27 |
 | FR-IMP-24 | 取り込んだメールの記録と読み直し | MVP | UR-01 | C-02, C-03, C-01 | IFC-01 | DD-IMP-05, DD-INT-02, DD-UI-14 | UT-132 | なし | ST-30, ST-31, ST-33 |
+| FR-IMP-25 | 転送されたメール | MVP | UR-01 | C-04, C-03 | IFC-01 | DD-PAR-08 | UT-135〜137 | なし | ST-34 |
 | FR-NTF-01 | 記録の通知 | MVP | UR-02 | C-03, C-11 | IFC-04 | DD-NTC-01, DD-NTF-01 | UT-062, UT-096 | IT-012 | なし |
 | FR-NTF-02 | 通知でタグ・メモ | MVP | UR-02 | C-11, C-20 | IFC-08 | DD-NTF-01, DD-NTF-02, DD-UPD-01, DD-UPD-02 | UT-079, UT-081, UT-082 | IT-011 | ST-06 |
 | FR-NTF-03 | 通知でカテゴリ変更 | MVP | UR-02 | C-11, C-01 | IFC-08 | DD-NTF-02, DD-UI-09 | UT-085 | IT-011 | ST-07 |
