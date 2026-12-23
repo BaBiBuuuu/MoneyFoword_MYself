@@ -67,6 +67,10 @@ public struct ChangeSet: Sendable, Equatable {
     public var insertAnchors: [BalanceAnchor] = []
     public var deleteAnchorIds: [UUID] = []
     public var insertAlertLogs: [BudgetAlertLog] = []
+    public var upsertMerchantRules: [MerchantRule] = []
+    public var deleteMerchantRuleIds: [UUID] = []
+    public var upsertFixedCosts: [FixedCost] = []
+    public var deleteFixedCostIds: [UUID] = []
 
     public init() {}
 
@@ -75,6 +79,8 @@ public struct ChangeSet: Sendable, Equatable {
             && deleteTransactionIds.isEmpty && upsertRawMails.isEmpty && upsertTags.isEmpty && deleteTagIds.isEmpty
             && upsertBudgets.isEmpty && deleteBudgetIds.isEmpty && insertAnchors.isEmpty
             && deleteAnchorIds.isEmpty && insertAlertLogs.isEmpty
+            && upsertMerchantRules.isEmpty && deleteMerchantRuleIds.isEmpty
+            && upsertFixedCosts.isEmpty && deleteFixedCostIds.isEmpty
     }
 }
 
@@ -90,14 +96,17 @@ public struct BackupSnapshot: Codable, Equatable, Sendable {
     public var budgetAlertLogs: [BudgetAlertLog]
     public var balanceAnchors: [BalanceAnchor]
     public var rawMails: [RawMail]
+    /// 形式の版 2 で追加（FR-CAT-05, FR-FIX-01）
+    public var merchantRules: [MerchantRule]
+    public var fixedCosts: [FixedCost]
 
-    public static let currentFormatVersion = 1
+    public static let currentFormatVersion = 2
 
     public init(formatVersion: Int = BackupSnapshot.currentFormatVersion, exportedAt: Date,
                 accounts: [Account] = [], categories: [Category] = [], tags: [Tag] = [],
                 transactions: [Transaction] = [], budgets: [Budget] = [],
                 budgetAlertLogs: [BudgetAlertLog] = [], balanceAnchors: [BalanceAnchor] = [],
-                rawMails: [RawMail] = []) {
+                rawMails: [RawMail] = [], merchantRules: [MerchantRule] = [], fixedCosts: [FixedCost] = []) {
         self.formatVersion = formatVersion
         self.exportedAt = exportedAt
         self.accounts = accounts
@@ -108,6 +117,26 @@ public struct BackupSnapshot: Codable, Equatable, Sendable {
         self.budgetAlertLogs = budgetAlertLogs
         self.balanceAnchors = balanceAnchors
         self.rawMails = rawMails
+        self.merchantRules = merchantRules
+        self.fixedCosts = fixedCosts
+    }
+
+    /// 版 1 のファイルには店名のルールと毎月の支払いがない。空として読む
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // 読んだ後は今の形式として扱う
+        formatVersion = BackupSnapshot.currentFormatVersion
+        exportedAt = try c.decode(Date.self, forKey: .exportedAt)
+        accounts = try c.decode([Account].self, forKey: .accounts)
+        categories = try c.decode([Category].self, forKey: .categories)
+        tags = try c.decode([Tag].self, forKey: .tags)
+        transactions = try c.decode([Transaction].self, forKey: .transactions)
+        budgets = try c.decode([Budget].self, forKey: .budgets)
+        budgetAlertLogs = try c.decode([BudgetAlertLog].self, forKey: .budgetAlertLogs)
+        balanceAnchors = try c.decode([BalanceAnchor].self, forKey: .balanceAnchors)
+        rawMails = try c.decode([RawMail].self, forKey: .rawMails)
+        merchantRules = try c.decodeIfPresent([MerchantRule].self, forKey: .merchantRules) ?? []
+        fixedCosts = try c.decodeIfPresent([FixedCost].self, forKey: .fixedCosts) ?? []
     }
 }
 
@@ -127,6 +156,8 @@ public protocol LedgerStore: Sendable {
     func anchors(accountId: UUID) async throws -> [BalanceAnchor]
     func budgets() async throws -> [Budget]
     func alertLogs(month: YearMonth) async throws -> [BudgetAlertLog]
+    func merchantRules() async throws -> [MerchantRule]
+    func fixedCosts() async throws -> [FixedCost]
     func snapshot(exportedAt: Date) async throws -> BackupSnapshot
     /// 全体を 1 回で保存する。失敗したら何も反映しない
     func commit(_ changes: ChangeSet) async throws

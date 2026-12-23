@@ -85,7 +85,7 @@ struct TransactionEditView: View {
     }
 
     @ViewBuilder private var classifySection: some View {
-        Section("分類") {
+        Section {
             Button { pickingCategory = true } label: {
                 LabeledContent("カテゴリ", value: data.categoryName(draft.categoryId))
             }
@@ -97,6 +97,12 @@ struct TransactionEditView: View {
             }
             TextField("メモ", text: $draft.memo, axis: .vertical)
             Toggle("計算対象外", isOn: $draft.excluded)
+        } header: {
+            Text("分類")
+        } footer: {
+            if original?.rawMailId != nil {
+                Text("カテゴリを変えると、次から同じお店に同じカテゴリがつきます（その他 → お店ごとのカテゴリ）。")
+            }
         }
     }
 

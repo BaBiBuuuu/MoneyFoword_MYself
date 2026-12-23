@@ -30,6 +30,11 @@ public enum ProvisionalMatcher {
             t.merchant = confirmed.merchant
             t.merchantNeedsInput = false
         }
+        // 速報には店名が載らないので、未分類のままなら確報の店名で決まったカテゴリを使う（FR-CAT-05）。
+        // ユーザーが付けたカテゴリは変えない
+        if t.categoryId == nil || t.categoryId == DefaultCategories.id(forKey: DefaultCategories.uncategorizedKey) {
+            t.categoryId = confirmed.categoryId ?? t.categoryId
+        }
         t.templateId = confirmed.templateId
         t.rawMailId = confirmed.rawMailId
         t.status = .confirmed

@@ -534,4 +534,109 @@ final class IntegrationTests: XCTestCase {
         let anchors = try await store.anchors(accountId: bank.id)
         XCTAssertTrue(anchors.isEmpty)
     }
+
+    func test_IT022_スキーマ版2のストアを版3に移行し_ルールと毎月の支払いを保存して読み戻せる() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "it-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "Kakeibo.store")
+        let card = Account(name: "Olive", kind: .card, billing: CardBilling(closingDay: 31, paymentMonthOffset: 1, paymentDay: 26))
+        let t = Transaction(occurredAt: now, amount: 4_321, type: .cardSpend, accountId: card.id)
+        do {
+            // 版 2 のアプリが作ったストア
+            let schema = Schema(versionedSchema: KakeiboSchemaV2.self)
+            let v2 = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, url: url))
+            let context = ModelContext(v2)
+            context.insert(AccountEntity(card))
+            context.insert(TransactionEntity(t))
+            try context.save()
+        }
+        let migrated = SwiftDataLedgerStore(modelContainer: try StoreLocation.makeContainer(url: url))
+        let accounts = try await migrated.accounts()
+        XCTAssertEqual(accounts, [card])
+        let txs = try await migrated.transactions(.all)
+        XCTAssertEqual(txs.map(\.amount), [4_321])
+
+        // 移行後は新しい 2 種類を保存できる
+        var rule = MerchantRule(pattern: "店A", match: .contains, categoryId: DefaultCategories.id(forKey: "food.cafe"), updatedAt: now)
+        var cost = FixedCost(name: "家賃", amount: 60_000, day: 27, accountId: card.id,
+                             categoryId: DefaultCategories.id(forKey: "housing.rent"), memo: "メモ",
+                             startMonth: YearMonth(year: 2027, month: 1))
+        var c = ChangeSet()
+        c.upsertMerchantRules = [rule]
+        c.upsertFixedCosts = [cost]
+        try await migrated.commit(c)
+        // 同じ ID は上書き
+        rule.match = .exact
+        cost.recordedThrough = YearMonth(year: 2027, month: 1)
+        c = ChangeSet()
+        c.upsertMerchantRules = [rule]
+        c.upsertFixedCosts = [cost]
+        try await migrated.commit(c)
+        var rules = try await migrated.merchantRules()
+        var costs = try await migrated.fixedCosts()
+        XCTAssertEqual(rules, [rule])
+        XCTAssertEqual(costs, [cost])
+
+        // バックアップから戻しても同じ
+        let snapshot = try await migrated.snapshot(exportedAt: now)
+        let decoded = try BackupCodec.decode(try BackupCodec.encode(snapshot)).get()
+        try await migrated.replaceAll(decoded)
+        rules = try await migrated.merchantRules()
+        costs = try await migrated.fixedCosts()
+        XCTAssertEqual(rules, [rule])
+        XCTAssertEqual(costs, [cost])
+
+        c = ChangeSet()
+        c.deleteMerchantRuleIds = [rule.id]
+        c.deleteFixedCostIds = [cost.id]
+        try await migrated.commit(c)
+        rules = try await migrated.merchantRules()
+        costs = try await migrated.fixedCosts()
+        XCTAssertTrue(rules.isEmpty && costs.isEmpty)
+    }
+
+    func test_IT023_起動で毎月の支払いを1回だけ記録し_カテゴリを直したお店は次から自動でつく() async throws {
+        let env = makeEnv()
+        await env.prepare()
+        try await env.updater.saveFixedCost(FixedCost(name: "家賃", amount: 60_000, day: 10,
+                                                      categoryId: DefaultCategories.id(forKey: "housing.rent"),
+                                                      startMonth: YearMonth(year: 2026, month: 12)))
+        // 起動、前面に来たとき、メールの取込が重なっても 1 件
+        await env.prepare()
+        await env.runMaintenance()
+        await env.prepare()
+        var txs = try await store.transactions(.all)
+        XCTAssertEqual(txs.map(\.amount), [60_000])
+        XCTAssertEqual(txs.first?.occurredAt, jst("2026-12-10"))
+
+        // 店名の代わりの決まり文句（JRE の速報）は覚えない
+        let provisional = await env.importService.importMail(sample("jre-card-sokuho"))
+        let cafe = DefaultCategories.id(forKey: "food.cafe")
+        try await env.updater.setCategory(transactionId: try XCTUnwrap(provisional.transactionId), categoryId: cafe)
+        var rules = try await store.merchantRules()
+        XCTAssertTrue(rules.isEmpty)
+
+        func usage(_ at: String) -> MailInput {
+            MailInput(body: "Olive/クレジットについてカードの利用内容をお知らせします。\nご利用日時:2026/12/14 10:30\nTEST MART 500円",
+                      subject: "ご利用のお知らせ【三井住友カード】", sender: "statement@vpass.ne.jp", receivedAt: jst(at))
+        }
+        let first = await env.importService.importMail(usage("2026-12-14 10:31"))
+        try await env.updater.setCategory(transactionId: try XCTUnwrap(first.transactionId), categoryId: cafe)
+        rules = try await store.merchantRules()
+        XCTAssertEqual(rules.map(\.pattern), ["TEST MART"])
+        let second = await env.importService.importMail(usage("2026-12-14 11:31"))
+        let saved = try await store.transaction(id: try XCTUnwrap(second.transactionId))
+        XCTAssertEqual(saved?.categoryId, cafe)
+
+        // 画面のデータにも出る
+        let data = await LedgerData(env: env)
+        await data.reload()
+        let shownRules = await data.merchantRules
+        let shownCosts = await data.fixedCosts
+        XCTAssertEqual(shownRules.count, 1)
+        XCTAssertEqual(shownCosts.first?.recordedThrough, YearMonth(year: 2026, month: 12))
+        txs = try await store.transactions(.all)
+        XCTAssertEqual(txs.count, 4)
+    }
 }

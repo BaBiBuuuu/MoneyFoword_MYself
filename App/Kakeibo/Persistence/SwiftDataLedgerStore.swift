@@ -100,6 +100,16 @@ actor SwiftDataLedgerStore: LedgerStore {
         return try modelContext.fetch(d).compactMap(\.domain)
     }
 
+    func merchantRules() async throws -> [MerchantRule] {
+        try modelContext.fetch(FetchDescriptor<MerchantRuleEntity>()).map(\.domain)
+            .sorted { ($0.pattern, $0.id.uuidString) < ($1.pattern, $1.id.uuidString) }
+    }
+
+    func fixedCosts() async throws -> [FixedCost] {
+        try modelContext.fetch(FetchDescriptor<FixedCostEntity>()).compactMap(\.domain)
+            .sorted { ($0.day, $0.name, $0.id.uuidString) < ($1.day, $1.name, $1.id.uuidString) }
+    }
+
     func snapshot(exportedAt: Date) async throws -> BackupSnapshot {
         BackupSnapshot(
             exportedAt: exportedAt,
@@ -110,7 +120,9 @@ actor SwiftDataLedgerStore: LedgerStore {
             budgets: try await budgets(),
             budgetAlertLogs: try modelContext.fetch(FetchDescriptor<BudgetAlertLogEntity>()).compactMap(\.domain),
             balanceAnchors: try modelContext.fetch(FetchDescriptor<BalanceAnchorEntity>(sortBy: [SortDescriptor(\.at)])).map(\.domain),
-            rawMails: try modelContext.fetch(FetchDescriptor<RawMailEntity>(sortBy: [SortDescriptor(\.receivedAt)])).map(\.domain))
+            rawMails: try modelContext.fetch(FetchDescriptor<RawMailEntity>(sortBy: [SortDescriptor(\.receivedAt)])).map(\.domain),
+            merchantRules: try await merchantRules(),
+            fixedCosts: try await fixedCosts())
     }
 
     // MARK: 書き込み
@@ -153,6 +165,18 @@ actor SwiftDataLedgerStore: LedgerStore {
                 }
             }
             for l in changes.insertAlertLogs { modelContext.insert(BudgetAlertLogEntity(l)) }
+            for r in changes.upsertMerchantRules {
+                if let e = try merchantRuleEntity(r.id) { e.update(r) } else { modelContext.insert(MerchantRuleEntity(r)) }
+            }
+            for id in changes.deleteMerchantRuleIds {
+                if let e = try merchantRuleEntity(id) { modelContext.delete(e) }
+            }
+            for f in changes.upsertFixedCosts {
+                if let e = try fixedCostEntity(f.id) { e.update(f) } else { modelContext.insert(FixedCostEntity(f)) }
+            }
+            for id in changes.deleteFixedCostIds {
+                if let e = try fixedCostEntity(id) { modelContext.delete(e) }
+            }
             try modelContext.save()
         } catch {
             modelContext.rollback()
@@ -171,6 +195,8 @@ actor SwiftDataLedgerStore: LedgerStore {
             try modelContext.delete(model: BudgetAlertLogEntity.self)
             try modelContext.delete(model: BalanceAnchorEntity.self)
             try modelContext.delete(model: RawMailEntity.self)
+            try modelContext.delete(model: MerchantRuleEntity.self)
+            try modelContext.delete(model: FixedCostEntity.self)
             snapshot.accounts.forEach { modelContext.insert(AccountEntity($0)) }
             snapshot.categories.forEach { modelContext.insert(CategoryEntity($0)) }
             snapshot.tags.forEach { modelContext.insert(TagEntity($0)) }
@@ -179,6 +205,8 @@ actor SwiftDataLedgerStore: LedgerStore {
             snapshot.budgetAlertLogs.forEach { modelContext.insert(BudgetAlertLogEntity($0)) }
             snapshot.balanceAnchors.forEach { modelContext.insert(BalanceAnchorEntity($0)) }
             snapshot.rawMails.forEach { modelContext.insert(RawMailEntity($0)) }
+            snapshot.merchantRules.forEach { modelContext.insert(MerchantRuleEntity($0)) }
+            snapshot.fixedCosts.forEach { modelContext.insert(FixedCostEntity($0)) }
             try modelContext.save()
         } catch {
             modelContext.rollback()
@@ -209,6 +237,14 @@ actor SwiftDataLedgerStore: LedgerStore {
         try modelContext.fetch(FetchDescriptor<RawMailEntity>(predicate: #Predicate { $0.id == id })).first
     }
 
+    private func merchantRuleEntity(_ id: UUID) throws -> MerchantRuleEntity? {
+        try modelContext.fetch(FetchDescriptor<MerchantRuleEntity>(predicate: #Predicate { $0.id == id })).first
+    }
+
+    private func fixedCostEntity(_ id: UUID) throws -> FixedCostEntity? {
+        try modelContext.fetch(FetchDescriptor<FixedCostEntity>(predicate: #Predicate { $0.id == id })).first
+    }
+
     private func budgetEntity(_ id: UUID) throws -> BudgetEntity? {
         try modelContext.fetch(FetchDescriptor<BudgetEntity>(predicate: #Predicate { $0.id == id })).first
     }
@@ -222,7 +258,7 @@ actor SwiftDataLedgerStore: LedgerStore {
 /// DD-APP-02 ストアの場所と保護レベル（NFR-02）
 enum StoreLocation {
     static func makeContainer(inMemory: Bool = false) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: KakeiboSchemaV2.self)
+        let schema = Schema(versionedSchema: KakeiboSchemaV3.self)
         let config: ModelConfiguration
         if inMemory {
             config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
@@ -241,7 +277,7 @@ enum StoreLocation {
 
     /// 指定した場所のストアを、最新の版に移行して開く（移行の試験に使う）
     static func makeContainer(url: URL) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: KakeiboSchemaV2.self)
+        let schema = Schema(versionedSchema: KakeiboSchemaV3.self)
         let config = ModelConfiguration(schema: schema, url: url)
         return try ModelContainer(for: schema, migrationPlan: KakeiboMigrationPlan.self, configurations: config)
     }

@@ -23,7 +23,7 @@ final class BackupMaintenanceTests: XCTestCase {
         let s = sampleSnapshot()
         let data = try BackupCodec.encode(s)
         let text = String(decoding: data, as: UTF8.self)
-        XCTAssertTrue(text.contains("\"formatVersion\" : 1"), text)
+        XCTAssertTrue(text.contains("\"formatVersion\" : 2"), text)
         XCTAssertTrue(text.contains("\"exportedAt\" : \"2026-12-15T00:00:00Z\""), text)
         XCTAssertEqual(try BackupCodec.decode(data).get(), s)
         // 同じ内容なら同じバイト列（キーの順が決まっている）
@@ -31,7 +31,7 @@ final class BackupMaintenanceTests: XCTestCase {
     }
 
     func test_UT098_新しい形式や壊れたファイルは読まない() {
-        XCTAssertEqual(BackupCodec.decode(Data(#"{"formatVersion": 2}"#.utf8)).failureValue, .unsupportedVersion(2))
+        XCTAssertEqual(BackupCodec.decode(Data(#"{"formatVersion": 3}"#.utf8)).failureValue, .unsupportedVersion(3))
         guard case .corrupted? = BackupCodec.decode(Data("not json".utf8)).failureValue else { return XCTFail() }
         guard case .corrupted? = BackupCodec.decode(Data(#"{"formatVersion": 1}"#.utf8)).failureValue else { return XCTFail() }
     }

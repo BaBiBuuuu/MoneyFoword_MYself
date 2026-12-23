@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 import KakeiboCore
 
-// DD-DAT-01 SwiftData のモデル（スキーマ版 2）。関連は使わず ID で参照する
+// DD-DAT-01 SwiftData のモデル（スキーマ版 3）。関連は使わず ID で参照する
 
 @Model
 final class AccountEntity {
@@ -306,7 +306,83 @@ final class RawMailEntity {
     }
 }
 
-// DR-06 スキーマの版。版 1 → 2 は口座に締め日・引落日の列を足しただけなので、自動の移行で足りる
+/// 店名のルール。スキーマ版 3 で追加（FR-CAT-05）
+@Model
+final class MerchantRuleEntity {
+    @Attribute(.unique) var id: UUID
+    var pattern: String
+    var match: String
+    var categoryId: UUID
+    var updatedAt: Date
+
+    init(_ r: MerchantRule) {
+        id = r.id
+        pattern = r.pattern
+        match = r.match.rawValue
+        categoryId = r.categoryId
+        updatedAt = r.updatedAt
+    }
+
+    func update(_ r: MerchantRule) {
+        pattern = r.pattern
+        match = r.match.rawValue
+        categoryId = r.categoryId
+        updatedAt = r.updatedAt
+    }
+
+    var domain: MerchantRule {
+        MerchantRule(id: id, pattern: pattern, match: MerchantMatchKind(rawValue: match) ?? .exact,
+                     categoryId: categoryId, updatedAt: updatedAt)
+    }
+}
+
+/// 毎月決まった支払い。スキーマ版 3 で追加（FR-FIX-01）
+@Model
+final class FixedCostEntity {
+    @Attribute(.unique) var id: UUID
+    var name: String
+    var amount: Int
+    var day: Int
+    var accountId: UUID?
+    var categoryId: UUID?
+    var memo: String
+    /// "2027-01"
+    var startMonth: String
+    var recordedThrough: String?
+
+    init(_ f: FixedCost) {
+        id = f.id
+        name = f.name
+        amount = f.amount
+        day = f.day
+        accountId = f.accountId
+        categoryId = f.categoryId
+        memo = f.memo
+        startMonth = f.startMonth.description
+        recordedThrough = f.recordedThrough?.description
+    }
+
+    func update(_ f: FixedCost) {
+        name = f.name
+        amount = f.amount
+        day = f.day
+        accountId = f.accountId
+        categoryId = f.categoryId
+        memo = f.memo
+        startMonth = f.startMonth.description
+        recordedThrough = f.recordedThrough?.description
+    }
+
+    var domain: FixedCost? {
+        YearMonth(string: startMonth).map {
+            FixedCost(id: id, name: name, amount: amount, day: day, accountId: accountId, categoryId: categoryId,
+                      memo: memo, startMonth: $0, recordedThrough: recordedThrough.flatMap { YearMonth(string: $0) })
+        }
+    }
+}
+
+// DR-06 スキーマの版。版 1 → 2 は口座に締め日・引落日の列を足しただけ、版 2 → 3 は店名のルールと
+// 毎月の支払いの表を足しただけなので、自動の移行で足りる
 enum KakeiboSchemaV1: VersionedSchema {
     static let versionIdentifier = Schema.Version(1, 0, 0)
     static var models: [any PersistentModel.Type] {
@@ -350,9 +426,17 @@ enum KakeiboSchemaV2: VersionedSchema {
     }
 }
 
+enum KakeiboSchemaV3: VersionedSchema {
+    static let versionIdentifier = Schema.Version(3, 0, 0)
+    static var models: [any PersistentModel.Type] {
+        KakeiboSchemaV2.models + [MerchantRuleEntity.self, FixedCostEntity.self]
+    }
+}
+
 enum KakeiboMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [KakeiboSchemaV1.self, KakeiboSchemaV2.self] }
+    static var schemas: [any VersionedSchema.Type] { [KakeiboSchemaV1.self, KakeiboSchemaV2.self, KakeiboSchemaV3.self] }
     static var stages: [MigrationStage] {
-        [.lightweight(fromVersion: KakeiboSchemaV1.self, toVersion: KakeiboSchemaV2.self)]
+        [.lightweight(fromVersion: KakeiboSchemaV1.self, toVersion: KakeiboSchemaV2.self),
+         .lightweight(fromVersion: KakeiboSchemaV2.self, toVersion: KakeiboSchemaV3.self)]
     }
 }

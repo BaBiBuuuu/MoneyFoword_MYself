@@ -20,6 +20,14 @@ struct MoreView: View {
                     LabeledContent("要入力の取引", value: "\(data.needsInput.count) 件")
                 }
             }
+            Section("自動で入れる") {
+                NavigationLink { FixedCostsView() } label: {
+                    LabeledContent("毎月の支払い", value: "\(data.fixedCosts.count) 件")
+                }
+                NavigationLink { MerchantRulesView() } label: {
+                    LabeledContent("お店ごとのカテゴリ", value: "\(data.merchantRules.count) 件")
+                }
+            }
             Section("設定") {
                 NavigationLink("カテゴリ") { CategoryListView() }
                 NavigationLink("通知とデータ") { NotificationSettingsView() }
@@ -41,9 +49,10 @@ struct ImportSettingsView: View {
     var body: some View {
         let catalog = AppEnvironment.shared.catalog
         List {
-            Section(header: Text("ショートカットの設定"), footer: Text("メールが届くたびに自動で取り込むには、オートメーションの「実行前に尋ねる」をオフにしてください。")) {
+            Section(header: Text("ショートカットの設定"), footer: Text("設定は最初の 1 回だけです。あとはメールが届くたびに自動で取り込みます。\n\niOS 27 では、作ったショートカットを共有して「iCloudリンクをコピー」しておくと、iPhone を替えたときや消してしまったときに、リンクを開くだけで元に戻せます。戻した直後は自動の実行が切れているので、ショートカットを開いて一番上のスイッチをオンにしてください。リンクには差出人の名前が入ることがあるので、人には渡さないでください。")) {
                 Text("""
-                1. ショートカット App の「オートメーション」で＋を押し、「メール」を選ぶ
+                1. iOS 27: ショートカット App で＋を押し、アクションの一覧の「オートメーション」から「メール」を選ぶ
+                    iOS 26 まで: 下の「オートメーション」で＋を押し、「メール」を選ぶ
                 2. 「差出人」に下の差出人アドレスを入れ、「すぐに実行」を選ぶ
                 3. アクション「利用通知を取り込む」を追加し、本文・件名・差出人・受信日時に「ショートカットの入力」の各項目を割り当てる
                 """)
@@ -195,7 +204,7 @@ struct ResetDataView: View {
 
     var body: some View {
         Form {
-            Section(footer: Text("取引・取り込んだメールの記録・残高の補正を消します。口座・カード（締め日など）・カテゴリ・タグ・予算の設定は残ります。本番の使い始めに。")) {
+            Section(footer: Text("取引・取り込んだメールの記録・残高の補正を消します。口座・カード（締め日など）・カテゴリ・タグ・予算・毎月の支払い・お店ごとのカテゴリの設定は残ります。本番の使い始めに。")) {
                 Button("取引を消す", role: .destructive) { pending = .transactions }
             }
             Section(footer: Text("口座・カードや設定も含めて、すべて消します。アプリを入れたばかりの状態に戻ります。")) {

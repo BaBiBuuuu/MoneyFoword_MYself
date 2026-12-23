@@ -18,6 +18,8 @@ final class LedgerData {
     var tags: [Tag] = []
     var transactions: [Transaction] = []
     var budgets: [Budget] = []
+    var merchantRules: [MerchantRule] = []
+    var fixedCosts: [FixedCost] = []
     var anchors: [BalanceAnchor] = []
     /// 未解析トレイのメール
     var rawMails: [RawMail] = []
@@ -67,12 +69,16 @@ final class LedgerData {
             let tags = try await store.tags()
             let budgets = try await store.budgets()
             let inbox = try await store.rawMails(inboxOnly: true)
+            let merchantRules = try await store.merchantRules()
+            let fixedCosts = try await store.fixedCosts()
 
             self.accounts = accounts.sorted { ($0.sortOrder, $0.name) < ($1.sortOrder, $1.name) }
             self.categories = categories.sorted { $0.sortOrder < $1.sortOrder }
             self.tags = tags.sorted { $0.name < $1.name }
             self.transactions = Array(byId.values)
             self.budgets = budgets
+            self.merchantRules = merchantRules
+            self.fixedCosts = fixedCosts
             self.anchors = anchors
             self.rawMails = inbox
             self.loadedMonths = months

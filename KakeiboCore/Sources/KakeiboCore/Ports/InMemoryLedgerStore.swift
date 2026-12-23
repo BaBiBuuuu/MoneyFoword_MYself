@@ -10,6 +10,8 @@ public actor InMemoryLedgerStore: LedgerStore {
     public private(set) var budgetsById: [UUID: Budget] = [:]
     public private(set) var anchorsById: [UUID: BalanceAnchor] = [:]
     public private(set) var alertLogs: [BudgetAlertLog] = []
+    public private(set) var merchantRulesById: [UUID: MerchantRule] = [:]
+    public private(set) var fixedCostsById: [UUID: FixedCost] = [:]
     /// 試験用: true にすると commit が失敗する
     public var failNextCommit = false
     public private(set) var commitCount = 0
@@ -65,6 +67,14 @@ public actor InMemoryLedgerStore: LedgerStore {
         alertLogs.filter { $0.month == month }
     }
 
+    public func merchantRules() async throws -> [MerchantRule] {
+        merchantRulesById.values.sorted { ($0.pattern, $0.id.uuidString) < ($1.pattern, $1.id.uuidString) }
+    }
+
+    public func fixedCosts() async throws -> [FixedCost] {
+        fixedCostsById.values.sorted { ($0.day, $0.name, $0.id.uuidString) < ($1.day, $1.name, $1.id.uuidString) }
+    }
+
     public func snapshot(exportedAt: Date) async throws -> BackupSnapshot {
         BackupSnapshot(
             exportedAt: exportedAt,
@@ -75,7 +85,9 @@ public actor InMemoryLedgerStore: LedgerStore {
             budgets: budgetsById.values.sorted { $0.id.uuidString < $1.id.uuidString },
             budgetAlertLogs: alertLogs,
             balanceAnchors: anchorsById.values.sorted { $0.at < $1.at },
-            rawMails: rawMailsById.values.sorted { $0.receivedAt < $1.receivedAt })
+            rawMails: rawMailsById.values.sorted { $0.receivedAt < $1.receivedAt },
+            merchantRules: try await merchantRules(),
+            fixedCosts: try await fixedCosts())
     }
 
     public func commit(_ changes: ChangeSet) async throws {
@@ -96,6 +108,10 @@ public actor InMemoryLedgerStore: LedgerStore {
         for a in changes.insertAnchors { anchorsById[a.id] = a }
         for id in changes.deleteAnchorIds { anchorsById[id] = nil }
         alertLogs.append(contentsOf: changes.insertAlertLogs)
+        for r in changes.upsertMerchantRules { merchantRulesById[r.id] = r }
+        for id in changes.deleteMerchantRuleIds { merchantRulesById[id] = nil }
+        for f in changes.upsertFixedCosts { fixedCostsById[f.id] = f }
+        for id in changes.deleteFixedCostIds { fixedCostsById[id] = nil }
     }
 
     public func replaceAll(_ snapshot: BackupSnapshot) async throws {
@@ -107,5 +123,7 @@ public actor InMemoryLedgerStore: LedgerStore {
         budgetsById = Dictionary(uniqueKeysWithValues: snapshot.budgets.map { ($0.id, $0) })
         anchorsById = Dictionary(uniqueKeysWithValues: snapshot.balanceAnchors.map { ($0.id, $0) })
         alertLogs = snapshot.budgetAlertLogs
+        merchantRulesById = Dictionary(uniqueKeysWithValues: snapshot.merchantRules.map { ($0.id, $0) })
+        fixedCostsById = Dictionary(uniqueKeysWithValues: snapshot.fixedCosts.map { ($0.id, $0) })
     }
 }

@@ -39,6 +39,25 @@ public struct MaintenanceUseCase: Sendable {
         return targets.count
     }
 
+    /// 毎月決まった支払いのうち、支払日が来たものを記録する（FR-FIX-01）。記録した件数を返す
+    @discardableResult
+    public func recordFixedCosts() async throws -> Int {
+        let costs = try await store.fixedCosts()
+        guard !costs.isEmpty else { return 0 }
+        let accounts = try await store.accounts()
+        var c = ChangeSet()
+        for cost in costs {
+            let r = FixedCostScheduler.due(cost, accounts: accounts, now: clock.now, calendar: clock.calendar)
+            guard !r.transactions.isEmpty else { continue }
+            c.upsertTransactions += r.transactions
+            c.upsertFixedCosts.append(r.updated)
+        }
+        guard !c.isEmpty else { return 0 }
+        // 取引と「記録が済んだ月」を 1 回で保存する。片方だけ残ることはない
+        try await store.commit(c)
+        return c.upsertTransactions.count
+    }
+
     /// 書き出しのリマインダー（FR-BAK-04）。予約した日時を返す
     @discardableResult
     public func rescheduleBackupReminder(settings: CoreSettings, lastExportAt: Date?, firstLaunchAt: Date) async -> Date? {
@@ -72,7 +91,7 @@ public struct MaintenanceUseCase: Sendable {
 
     /// 消す範囲（FR-BAK-05）
     public enum ResetScope: Sendable {
-        /// 取引・取込ログ・基準点・予算通知の記録を消し、口座・カテゴリ・タグ・予算は残す
+        /// 取引・取込ログ・基準点・予算通知の記録を消し、口座・カテゴリ・タグ・予算・店名のルール・毎月の支払いは残す
         case transactions
         /// すべて消して初期カテゴリだけにする
         case everything
@@ -85,7 +104,9 @@ public struct MaintenanceUseCase: Sendable {
         case .transactions:
             let s = try await store.snapshot(exportedAt: now)
             try await store.replaceAll(BackupSnapshot(exportedAt: now, accounts: s.accounts, categories: s.categories,
-                                                      tags: s.tags, budgets: s.budgets))
+                                                      tags: s.tags, budgets: s.budgets, merchantRules: s.merchantRules,
+                                                      // 記録済みの月はそのまま。消した月の分がまた作られないようにする
+                                                      fixedCosts: s.fixedCosts))
         case .everything:
             try await store.replaceAll(BackupSnapshot(exportedAt: now))
             try await seedIfNeeded()

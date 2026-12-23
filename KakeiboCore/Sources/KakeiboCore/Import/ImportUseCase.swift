@@ -154,9 +154,11 @@ public struct ImportUseCase: Sendable {
         do {
             let accounts = try await store.accounts()
             let categories = try await store.categories()
+            let rules = try await store.merchantRules()
             let now = clock.now
             let context = BuildContext(accounts: accounts, categories: categories, now: now,
-                                       calendar: clock.calendar, rawMailId: rawId, makeId: makeId)
+                                       calendar: clock.calendar, rawMailId: rawId, merchantRules: rules,
+                                       makeId: makeId)
             guard let plan = TransactionBuilder.build(parsed, context: context) else {
                 return await saveFailure(raw, templateId: parsed.template.id, reason: .missingField("record"))
             }

@@ -30,15 +30,19 @@ public struct BuildContext: Sendable {
     public var now: Date
     public var calendar: Calendar
     public var rawMailId: UUID?
+    /// 店名のルール（FR-CAT-05）
+    public var merchantRules: [MerchantRule]
     public var makeId: @Sendable () -> UUID
 
     public init(accounts: [Account], categories: [Category], now: Date, calendar: Calendar,
-                rawMailId: UUID?, makeId: @escaping @Sendable () -> UUID = { UUID() }) {
+                rawMailId: UUID?, merchantRules: [MerchantRule] = [],
+                makeId: @escaping @Sendable () -> UUID = { UUID() }) {
         self.accounts = accounts
         self.categories = categories
         self.now = now
         self.calendar = calendar
         self.rawMailId = rawMailId
+        self.merchantRules = merchantRules
         self.makeId = makeId
     }
 }
@@ -182,7 +186,7 @@ public enum TransactionBuilder {
         }
 
         let categoryId = resolveCategory(record: record, merchant: merchant, type: type,
-                                         categories: context.categories)
+                                         categories: context.categories, merchantRules: context.merchantRules)
 
         let tx = Transaction(
             id: context.makeId(),
@@ -203,9 +207,13 @@ public enum TransactionBuilder {
 
     /// DD-BLD-05 カテゴリ
     static func resolveCategory(record: MailTemplate.Record, merchant: String, type: TransactionType,
-                                categories: [Category]) -> UUID? {
+                                categories: [Category], merchantRules: [MerchantRule] = []) -> UUID? {
         if type == .cardPayment {
             return categories.category(key: DefaultCategories.cardPaymentKey)?.id
+        }
+        // ユーザーが決めた店名のルールを、テンプレートの決まりより先に使う（DD-CLS-01）
+        if let id = MerchantClassifier.categoryId(merchant: merchant, type: type, rules: merchantRules, categories: categories) {
+            return id
         }
         for rule in record.categoryRules ?? [] {
             if let regex = try? CompiledRegex(rule.pattern), regex.matches(merchant),

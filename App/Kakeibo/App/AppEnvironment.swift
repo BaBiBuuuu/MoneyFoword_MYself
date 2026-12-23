@@ -94,7 +94,9 @@ final class AppEnvironment: @unchecked Sendable {
         let useCase = ImportUseCase(store: store, notifier: notifier, clock: clock, catalog: self.catalog,
                                     settings: { AppSettings.core })
         self.importService = ImportService(useCase: useCase)
-        self.updater = TransactionUpdater(store: store, clock: clock)
+        self.updater = TransactionUpdater(
+            store: store, clock: clock,
+            genericMerchants: Set((self.catalog?.templates ?? []).compactMap { $0.template.record?.defaultMerchant }))
         self.maintenance = MaintenanceUseCase(store: store, notifier: notifier, clock: clock)
     }
 
@@ -104,11 +106,13 @@ final class AppEnvironment: @unchecked Sendable {
         if let catalog {
             _ = try? await maintenance.fillCardBillingDefaults(issuers: catalog.issuers)
         }
+        _ = try? await maintenance.recordFixedCosts()
     }
 
     /// 前面に来たときの保守（DD-MNT-01）
     func runMaintenance() async {
         let s = AppSettings.core
+        _ = try? await maintenance.recordFixedCosts()
         _ = try? await maintenance.purgeRawBodies(retentionDays: s.rawMailRetentionDays)
         _ = await maintenance.rescheduleBackupReminder(settings: s, lastExportAt: AppSettings.lastBackupExportAt,
                                                        firstLaunchAt: AppSettings.firstLaunchAt)

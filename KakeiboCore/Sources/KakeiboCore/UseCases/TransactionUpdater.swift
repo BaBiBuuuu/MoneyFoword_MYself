@@ -53,11 +53,15 @@ public enum UpdateError: Error, Equatable, Sendable, LocalizedError {
 public struct TransactionUpdater: Sendable {
     public let store: LedgerStore
     public let clock: Clock
+    /// 店名がないときにテンプレートが入れる決まり文句（「出金」など）。店名のルールにしない
+    public let genericMerchants: Set<String>
     public let makeId: @Sendable () -> UUID
 
-    public init(store: LedgerStore, clock: Clock, makeId: @escaping @Sendable () -> UUID = { UUID() }) {
+    public init(store: LedgerStore, clock: Clock, genericMerchants: Set<String> = [],
+                makeId: @escaping @Sendable () -> UUID = { UUID() }) {
         self.store = store
         self.clock = clock
+        self.genericMerchants = genericMerchants
         self.makeId = makeId
     }
 
@@ -109,20 +113,33 @@ public struct TransactionUpdater: Sendable {
 
     /// カテゴリの変更（FR-NTF-03）
     public func setCategory(transactionId: UUID, categoryId: UUID?) async throws {
-        guard var t = try await store.transaction(id: transactionId) else { throw UpdateError.notFound }
+        guard let before = try await store.transaction(id: transactionId) else { throw UpdateError.notFound }
+        var t = before
         t.categoryId = categoryId
         t.updatedAt = clock.now
         var c = ChangeSet()
         c.upsertTransactions = [t]
+        if let rule = try await learnedRule(before: before, after: t) { c.upsertMerchantRules = [rule] }
         try await store.commit(c)
+    }
+
+    /// 自動で取り込んだ取引のカテゴリを変えたとき、その店名のルールを作る（FR-CAT-06, DD-CLS-02）
+    private func learnedRule(before: Transaction, after: Transaction) async throws -> MerchantRule? {
+        guard before.rawMailId != nil, before.categoryId != after.categoryId else { return nil }
+        return MerchantRuleLearner.learn(before: before, type: after.type, categoryId: after.categoryId,
+                                         rules: try await store.merchantRules(), categories: try await store.categories(),
+                                         genericMerchants: genericMerchants, now: clock.now, makeId: makeId)
     }
 
     /// 手入力の追加・編集（FR-TRX-01, 02）
     @discardableResult
     public func save(_ draft: TransactionDraft) async throws -> Transaction {
+        var before: Transaction?
+        if let id = draft.id { before = try await store.transaction(id: id) }
         let t = try await apply(draft)
         var c = ChangeSet()
         c.upsertTransactions = [t]
+        if let before, let rule = try await learnedRule(before: before, after: t) { c.upsertMerchantRules = [rule] }
         try await store.commit(c)
         return t
     }
@@ -300,6 +317,56 @@ public struct TransactionUpdater: Sendable {
             t.updatedAt = clock.now
             return t
         }
+        c.upsertFixedCosts = try await store.fixedCosts().filter { $0.accountId == sourceId }.map {
+            var f = $0
+            f.accountId = targetId
+            return f
+        }
+        try await store.commit(c)
+    }
+
+    // MARK: 店名のルール（FR-CAT-05）
+
+    /// 店名のルールの追加・変更。同じ店名・同じ一致のしかたのルールがほかにあれば置き換える
+    public func saveMerchantRule(_ rule: MerchantRule) async throws {
+        var r = rule
+        r.pattern = TextNormalizer.normalize(rule.pattern)
+        let k = TextNormalizer.key(r.pattern)
+        guard !k.isEmpty else { throw UpdateError.invalid("お店の名前を入れてください") }
+        r.updatedAt = clock.now
+        var c = ChangeSet()
+        c.upsertMerchantRules = [r]
+        c.deleteMerchantRuleIds = try await store.merchantRules()
+            .filter { $0.id != r.id && $0.match == r.match && TextNormalizer.key($0.pattern) == k }.map(\.id)
+        try await store.commit(c)
+    }
+
+    public func deleteMerchantRule(id: UUID) async throws {
+        var c = ChangeSet()
+        c.deleteMerchantRuleIds = [id]
+        try await store.commit(c)
+    }
+
+    // MARK: 毎月決まった支払い（FR-FIX-01）
+
+    /// 毎月の支払いの追加・変更。記録済みの取引は変えず、次に記録する分から変わる
+    public func saveFixedCost(_ cost: FixedCost) async throws {
+        var f = cost
+        f.name = cost.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !f.name.isEmpty else { throw UpdateError.invalid("名前を入れてください") }
+        guard f.amount > 0 else { throw UpdateError.invalid("金額を入れてください") }
+        guard (1...31).contains(f.day) else { throw UpdateError.invalid("支払う日は 1〜31 で入れてください") }
+        // 編集中に記録が進んでいても、記録済みの月を戻さない
+        if let saved = try await store.fixedCosts().first(where: { $0.id == f.id }) { f.recordedThrough = saved.recordedThrough }
+        var c = ChangeSet()
+        c.upsertFixedCosts = [f]
+        try await store.commit(c)
+    }
+
+    /// 毎月の支払いをやめる。記録済みの取引は残す
+    public func deleteFixedCost(id: UUID) async throws {
+        var c = ChangeSet()
+        c.deleteFixedCostIds = [id]
         try await store.commit(c)
     }
 
