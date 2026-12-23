@@ -15,9 +15,9 @@ flowchart LR
     REQ --> C["C / IFC<br/>SAD ✓"]
     C --> DD["DD<br/>SDD ✓"]
     DD --> SRC["ソース ✓<br/>SDD 13 章"]
-    DD --> UT["UT ✓<br/>130 件合格"]
-    C --> IT["IT ✓<br/>21 件合格"]
-    REQ --> ST["ST 項目 ✓<br/>26 件・結果は実機で"]
+    DD --> UT["UT ✓<br/>147 件合格"]
+    C --> IT["IT ✓<br/>23 件合格"]
+    REQ --> ST["ST 項目 ✓<br/>36 件・結果は実機で"]
 ```
 
 ## 1. 機能要求
@@ -35,7 +35,7 @@ flowchart LR
 | FR-IMP-09 | Olive の店名不明 | MVP | UR-01 | C-04, C-06 | IFC-02 | DD-BLD-01, DD-TPL-05 | UT-031 | なし | なし |
 | FR-IMP-10 | Olive の交通まとめ | MVP | UR-01 | C-04, C-06, C-10 | IFC-02 | DD-BLD-05, DD-TPL-05 | UT-036 | なし | なし |
 | FR-IMP-11 | 口座番号の表示・非表示 | MVP | UR-01 | C-04 | IFC-02 | DD-PAR-04, DD-TPL-05 | UT-106 | なし | なし |
-| FR-IMP-12 | 速報・確報の照合 | MVP | UR-01 | C-07 | IFC-10 | DD-REC-01, DD-IMP-01 | UT-037, UT-039, UT-070, UT-071 | IT-003, IT-008 | なし |
+| FR-IMP-12 | 速報・確報の照合 | MVP | UR-01 | C-07 | IFC-10 | DD-REC-01, DD-IMP-01 | UT-037, UT-039, UT-070, UT-071, UT-142 | IT-003, IT-008 | なし |
 | FR-IMP-13 | 未確定の速報 | MVP | UR-01 | C-09, C-01 | IFC-09 | DD-BAL-01, DD-UI-05 | UT-049 | なし | なし |
 | FR-IMP-14 | 未解析トレイ | MVP | UR-01 | C-01, C-20 | IFC-03 | DD-UI-07, DD-UPD-01 | UT-093 | なし | なし |
 | FR-IMP-15 | 差出人の表示とコピー | MVP | UR-01 | C-01, C-05 | — | DD-TPL-02, DD-UI-08 | なし | なし | ST-02 |
@@ -88,27 +88,27 @@ flowchart LR
 | FR-BAL-14 | 請求額の入力と事前通知 | MVP | UR-04 | C-20, C-07, C-03, C-01 | IFC-03, IFC-10 | DD-BIL-02, DD-UPD-01, DD-REC-04, DD-IMP-01, DD-UI-10 | UT-117, UT-118, UT-120, UT-131 | IT-021 | ST-24, ST-29 |
 | FR-BAL-15 | メールで届かなかった分 | MVP | UR-04 | C-20, C-01 | IFC-03 | DD-UPD-01, DD-UI-10 | UT-118, UT-119 | なし | ST-24 |
 | FR-BAL-16 | 使えるお金 | MVP | UR-04 | C-09, C-01 | IFC-09 | DD-BIL-02, DD-BIL-03, DD-UI-02 | UT-114, UT-115 | IT-021 | ST-25 |
-| FR-BAL-17 | 口座をまとめる | MVP | UR-04 | C-20, C-01 | — | DD-UPD-04, DD-UI-14 | UT-133 | なし | ST-32 |
+| FR-BAL-17 | 口座をまとめる | MVP | UR-04 | C-20, C-01 | — | DD-UPD-04, DD-UI-14 | UT-133, UT-147 | なし | ST-32 |
 | FR-REC-01 | 請求額の照合 | v1 | UR-04 | C-09, C-03, C-11 | IFC-04 | 対象外 | 対象外 | 対象外 | 対象外 |
 | FR-REC-02 | 差額から取引一覧へ | v1 | UR-04 | C-01 | — | 対象外 | 対象外 | 対象外 | 対象外 |
 | FR-REC-03 | 累計金額の照合 | v1 | UR-04 | C-09, C-03, C-11 | IFC-04 | 対象外 | 対象外 | 対象外 | 対象外 |
-| FR-BAK-01 | JSON 書き出し | MVP | UR-07 | C-13, C-01 | IFC-07 | DD-BAK-01 | UT-097 | IT-004 | ST-16 |
-| FR-BAK-02 | JSON 読み込み | MVP | UR-07 | C-13, C-01, C-12 | IFC-07 | DD-BAK-01, DD-DAT-02 | UT-097〜099 | IT-004 | ST-16 |
+| FR-BAK-01 | JSON 書き出し | MVP | UR-07 | C-13, C-01 | IFC-07 | DD-BAK-01 | UT-097, UT-146 | IT-004 | ST-16 |
+| FR-BAK-02 | JSON 読み込み | MVP | UR-07 | C-13, C-01, C-12 | IFC-07 | DD-BAK-01, DD-DAT-02 | UT-097〜099, UT-146 | IT-004 | ST-16 |
 | FR-BAK-03 | CSV 書き出し | MVP | UR-05 | C-13 | IFC-07 | DD-BAK-02 | UT-100 | なし | ST-16 |
 | FR-BAK-04 | 書き出しのリマインダー | MVP | UR-07 | C-16, C-11, C-15 | IFC-04 | DD-MNT-01 | UT-103 | なし | なし |
-| FR-BAK-05 | データを消す | MVP | UR-05 | C-16, C-12, C-01 | IFC-03 | DD-MNT-01, DD-UI-12 | UT-123 | IT-021 | ST-26 |
+| FR-BAK-05 | データを消す | MVP | UR-05 | C-16, C-12, C-01 | IFC-03 | DD-MNT-01, DD-UI-12 | UT-123, UT-147 | IT-021 | ST-26 |
 | FR-CAT-01 | 初期カテゴリ | MVP | UR-05 | C-12 | IFC-03 | DD-DOM-03, DD-DAT-03 | UT-101, UT-104 | IT-007 | なし |
 | FR-CAT-02 | 未分類 | MVP | UR-05 | C-06, C-10 | IFC-02 | DD-BLD-05 | UT-029 | なし | なし |
 | FR-CAT-03 | タグ | MVP | UR-02 | C-01, C-20 | IFC-03 | DD-DOM-04, DD-UPD-01 | UT-082, UT-094, UT-107 | なし | なし |
 | FR-CAT-04 | カテゴリの編集 | v1 | UR-05 | C-01, C-20 | IFC-03 | 対象外 | 対象外 | 対象外 | 対象外 |
-| FR-CAT-05 | 店名ルールの自動分類 | v1 | UR-01, UR-05 | C-10 | IFC-02 | 対象外 | 対象外 | 対象外 | 対象外 |
-| FR-CAT-06 | ルールの学習 | v1 | UR-05 | C-10, C-20 | IFC-03 | 対象外 | 対象外 | 対象外 | 対象外 |
+| FR-CAT-05 | 店名ルールの自動分類 | MVP | UR-01, UR-05 | C-10, C-01, C-03, C-07, C-12, C-20 | IFC-02, IFC-03 | DD-DOM-11, DD-CLS-01, DD-UPD-01, DD-UI-15 | UT-138〜140, UT-142, UT-143 | IT-022, IT-023 | ST-35 |
+| FR-CAT-06 | ルールの学習 | MVP | UR-05 | C-10, C-20 | IFC-03 | DD-CLS-02, DD-UPD-01 | UT-140〜142 | IT-023 | ST-35 |
 | FR-TPL-01 | 解析規則をデータに | MVP | UR-06 | C-04, C-05 | IFC-06 | DD-TPL-01, DD-TPL-03 | UT-016, UT-017 | なし | なし |
 | FR-TPL-02 | 同梱テンプレート | MVP | UR-06 | C-05 | IFC-06 | DD-TPL-04, DD-TPL-05 | UT-014 | IT-016 | ST-22 |
 | FR-TPL-03 | テンプレート配信 | EXT | UR-06, UR-07 | C-18 | IFC-06 | 対象外 | 対象外 | 対象外 | 対象外 |
 | FR-TPL-04 | テンプレートの自作 | EXT | UR-06 | C-01, C-05 | — | 対象外 | 対象外 | 対象外 | 対象外 |
 | FR-TPL-05 | 自作テンプレートの共有 | EXT | UR-06 | C-01 | — | 対象外 | 対象外 | 対象外 | 対象外 |
-| FR-FIX-01 | 固定費 | v1 | UR-01 | C-16, C-12 | IFC-03 | 対象外 | 対象外 | 対象外 | 対象外 |
+| FR-FIX-01 | 固定費 | MVP | UR-01 | C-16, C-20, C-12, C-01 | IFC-03 | DD-DOM-12, DD-FIX-01, DD-MNT-01, DD-UI-16 | UT-144, UT-145, UT-147 | IT-022, IT-023 | ST-36 |
 | FR-SRC-01 | 検索・絞り込み | v1 | UR-05 | C-01, C-12 | IFC-03 | 対象外 | 対象外 | 対象外 | 対象外 |
 | FR-WGT-01 | ウィジェット | v1 | UR-05 | C-17 | IFC-09 | 対象外 | 対象外 | 対象外 | 対象外 |
 | FR-SIRI-01 | 今月の支出を聞く | v1 | UR-05 | C-19 | IFC-09 | 対象外 | 対象外 | 対象外 | 対象外 |
@@ -141,7 +141,7 @@ flowchart LR
 | IF-01 | App Intent | UR-01 | C-02 | IFC-01 | DD-INT-01, DD-IMP-03 | なし | なし | ST-03 |
 | IF-02 | テンプレート JSON | UR-06 | C-05 | IFC-06 | DD-TPL-01 | UT-014, UT-016, UT-017 | なし | なし |
 | IF-03 | 通知のテキスト入力 | UR-02 | C-20 | IFC-08 | DD-UPD-02 | UT-079〜081 | なし | なし |
-| IF-04 | バックアップ JSON | UR-07 | C-13 | IFC-07 | DD-BAK-01 | UT-097, UT-124 | なし | なし |
+| IF-04 | バックアップ JSON | UR-07 | C-13 | IFC-07 | DD-BAK-01 | UT-097, UT-124, UT-146 | なし | なし |
 | IF-05 | 取引 CSV | UR-05 | C-13 | IFC-07 | DD-BAK-02 | UT-100 | なし | なし |
 | IF-06 | ショートカット起動 | UR-01 | C-01 | — | DD-UI-08 | なし | なし | ST-02 |
 | IF-07 | テンプレート配信 | UR-06 | C-18 | IFC-06 | 対象外 | 対象外 | 対象外 | 対象外 |
@@ -150,7 +150,7 @@ flowchart LR
 | DR-03 | 取引削除で元メールは残す | UR-01 | C-20, C-12 | IFC-03 | DD-UPD-01 | UT-089 | IT-002 | なし |
 | DR-04 | 元メール本文の保持日数 | UR-07 | C-16, C-15 | IFC-03 | DD-MNT-01 | UT-102, UT-134 | IT-010, IT-014 | なし |
 | DR-05 | 5 万件の保存 | UR-05 | C-12 | IFC-03 | DD-DAT-02 | UT-104 | IT-001, IT-017 | なし |
-| DR-06 | スキーマの移行 | UR-01 | C-12 | — | DD-DAT-01 | なし | IT-005, IT-020 | ST-23 |
+| DR-06 | スキーマの移行 | UR-01 | C-12 | — | DD-DAT-01 | なし | IT-005, IT-020, IT-022 | ST-23 |
 
 ## 3. 非機能要求
 
@@ -179,6 +179,7 @@ flowchart LR
 | どの要求にも割り当てられていないコンポーネント | なし（C-17〜19 は v1・EXT の要求に対応） |
 | MVP のすべての要求・業務ルール・IF・DR・NFR に DD がある | 済（BR-12 は v1） |
 | 要検証事項（VER-01〜08）の扱い | ST で確かめる。VER-01〜04 は MVP 実装の最初に実機で先に確かめる（SAD RSK-01） |
-| MVP のすべての要求・業務ルール・IF・DR・NFR に UT・IT・ST のどれかがある | 113 / 113（試験項目のない要求は、文書のスクリプトで 0 件を確認） |
+| MVP のすべての要求・業務ルール・IF・DR・NFR に UT・IT・ST のどれかがある | 120 / 120（試験項目のない要求は、文書のスクリプトで 0 件を確認） |
 | 試験の中で見つかった未実装 | FR-CAT-03 のタグの名前の変更・削除。実装して UT-107 を追加 |
 | SRS 1.3 の追加分（FR-BAL-11〜16, FR-BAK-05, BR-16〜19） | UT-108〜124・IT-019〜021・ST-23〜26 を割り当てた。UT・IT はすべて合格（CI 実行 49669064143、コミット 119cfe1） |
+| SRS 1.9 の追加分（FR-CAT-05, FR-CAT-06, FR-FIX-01） | UT-138〜147・IT-022, 023・ST-35, 36 を割り当てた。UT・IT はすべて合格（CI 実行 51354613893、コミット 643f437） |

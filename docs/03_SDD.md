@@ -3,9 +3,9 @@
 | 項目 | 内容 |
 | --- | --- |
 | 文書番号 | SDD-001 |
-| 版 | 1.9 |
+| 版 | 1.10 |
 | 作成日 | 2026-12-15 |
-| 上流 | [01_SRS.md](01_SRS.md)（SRS-001 1.3）、[02_SAD.md](02_SAD.md)（SAD-001 1.3） |
+| 上流 | [01_SRS.md](01_SRS.md)（SRS-001 1.9）、[02_SAD.md](02_SAD.md)（SAD-001 1.4） |
 | 範囲 | MVP のコンポーネント（SAD 4.3 節で MVP のもの）。v1・EXT のものは扱わない |
 | 次の文書 | [04_UT.md](04_UT.md)（単体試験）、[05_IT.md](05_IT.md)（結合試験）、[06_ST.md](06_ST.md)（システム試験） |
 
@@ -23,6 +23,7 @@
 | 1.7 | 2026-12-17 | ショートカットの引数をすべて省略できるようにした（DD-INT-01）。空の値でショートカットが止まり、アプリまで届かないのを防ぐ |
 | 1.8 | 2026-12-17 | 呼び出しの記録にメールの控えを残し、そこから読み直せるようにした（DD-INT-02・DD-UI-14）。記録しなかったメールの本文は保持日数を過ぎても消さない（DD-MNT-01） |
 | 1.9 | 2026-12-20 | 転送されたメールを元のメールとして読む（DD-PAR-08、`ForwardedMail`）。転送と元のメールの両方が届いても二重に記録しない（DD-IMP-01） |
+| 1.10 | 2026-12-23 | 店名のルール（DD-DOM-11、DD-CLS-01・02、DD-UI-15）と毎月決まった支払い（DD-DOM-12、DD-FIX-01、DD-UI-16）を設計した。スキーマ版 3（DD-DAT-01）、バックアップの形式の版 2（DD-BAK-01） |
 
 ---
 
@@ -601,7 +602,7 @@ flowchart TD
 
 並べ替え: 金額の差（小さい順）→ 日付の差（小さい順）→ `occurredAt`（古い順）→ `id`（文字列の昇順）。先頭を返す。候補がなければ `nil`。
 
-照合できたら、速報の取引の `amount`・`occurredAt`・`merchant`（確報で取れた場合のみ）・`merchantNeedsInput`・`templateId`・`rawMailId`・`updatedAt` を確報の値で上書きし、`status = confirmed` にする。`id`・`effectiveAt`・`categoryId`・`tagIds`・`memo`・`excluded` は残す。
+照合できたら、速報の取引の `amount`・`occurredAt`・`merchant`（確報で取れた場合のみ）・`merchantNeedsInput`・`templateId`・`rawMailId`・`updatedAt` を確報の値で上書きし、`status = confirmed` にする。`id`・`effectiveAt`・`categoryId`・`tagIds`・`memo`・`excluded` は残す。ただし速報の `categoryId` が未分類（か `nil`）のときは、確報の店名で決まったカテゴリ（DD-CLS-01）を入れる。速報には店名が載らないため。
 
 取込ユースケースは、候補を `TransactionQuery(occurredFrom: 利用日 − 窓日数, occurredTo: 利用日 + 窓日数 + 1 日, accountIds: [カード], types: [cardSpend], statuses: [provisional], templateIds: [replaces])` で読む（SAD 7.4 節）。
 
@@ -620,6 +621,40 @@ flowchart TD
 `match(notice:candidates:calendar:)`: 事前通知から作ったカード代金と同じカードの、元メールのない（`rawMailId == nil`）カード代金で、取引日の差が 10 日以内のものを候補とし、差が最も小さいもの（同じなら `createdAt` の古いもの）を返す。`apply(notice:onto:now:)`: 候補の ID・カテゴリ・タグ・メモ・`createdAt` を残し、金額（通知に金額がなければ手入力のまま）・取引日・反映日時・状態・口座・内容名・店名・`rawMailId`・`templateId` を通知の値にする。
 
 DD-IMP-01 は、取引生成の結果が `insert` のカード代金のとき、取引日の前後 10 日の同じカードのカード代金を読み、これに当たれば新しく作らずに直した取引を保存する。
+
+### 7.5 DD-DOM-11, DD-CLS-01・02 店名のルール（FR-CAT-05, 06）
+
+`MerchantRule`（SRS 7.1 の CategoryRule）: `id`、`pattern`（店名）、`match`（`exact` 同じ名前 / `prefix` この文字で始まる / `contains` この文字を含む）、`categoryId`、`updatedAt`。
+
+`MerchantClassifier.match(merchant:rules:)`（DD-CLS-01）: 店名とルールを `TextNormalizer.key`（全角・半角、大文字・小文字、空白を区別しない）で比べる。複数に合えば、`exact` → `prefix` → `contains` の順、同じなら文字の長いもの、それも同じなら `updatedAt` の新しいものを使う。`categoryId(merchant:type:rules:categories:)` は支出に収入のカテゴリ（とその逆）を付けず、カード代金と振替では `nil` を返す。取引生成（`resolveCategory`）は、カード代金の決まり → 店名のルール → テンプレートの `categoryRules` → `defaultCategory` の順に決める。
+
+`MerchantRuleLearner.learn(...)`（DD-CLS-02）: `setCategory` と `save(draft)` でカテゴリが変わったとき、変える前の店名の `exact` のルールを作る。同じ店名の `exact` のルールがあれば、そのカテゴリを書き換える。取引の保存と同じ `ChangeSet` に入れる。次のときは作らない: 元メールのない取引、店名が空、店名の代わりにテンプレートが入れる決まり文句（`defaultMerchant`。「出金」「JRE CARD(速報)」など）、未分類への変更、振替・カード代金、今のルールですでに同じカテゴリになる店。
+
+```mermaid
+flowchart LR
+    M["メールの取引<br/>TEST MART・未分類"] --> U["ユーザーが<br/>カフェに変える"]
+    U --> R["ルールを作る<br/>TEST MART → カフェ"]
+    N["次のメール<br/>TEST MART"] --> C{"ルールに<br/>合うか"}
+    R --> C
+    C -->|合う| K["カフェで記録"]
+    C -->|合わない| T["テンプレートの決まり<br/>（なければ未分類）"]
+```
+
+### 7.6 DD-DOM-12, DD-FIX-01 毎月決まった支払い（FR-FIX-01）
+
+`FixedCost`（SRS 7.1 の RecurringTemplate）: `id`、`name`、`amount`、`day`（1〜31）、`accountId`（`nil` は現金など）、`categoryId`、`memo`、`startMonth`、`recordedThrough`（記録が済んだ最後の月）。
+
+`FixedCostScheduler.due(_:accounts:now:calendar:)`: `recordedThrough` の次の月（なければ `startMonth`）から今月まで、支払日の 0:00（その日がない月は月末）が今以前の月ごとに取引を 1 件作り、`recordedThrough` を進める。
+
+| 項目 | 値 |
+| --- | --- |
+| `id` | 支払いの ID と月から決まる ID。重ねて動いても同じ取引になる |
+| `type` | カード → `cardSpend`、銀行 → `otherDebit`、口座なし → `withdrawal` |
+| `status` | `confirmed` |
+| `occurredAt`・`effectiveAt` | 支払日の 0:00 |
+| `merchant` | `name` |
+
+取引と `recordedThrough` は 1 回の `commit` で保存する。`recordedThrough` があるので、記録した取引を消しても、「取引を消す」をしても、同じ月は作り直さない。iOS はアプリを決まった日に必ず動かすことができないので、アプリを開いたときとメールの取込で動いたときに実行する（DD-MNT-01）。
 
 ---
 
@@ -809,8 +844,10 @@ flowchart TD
 | 操作 | 内容 | 由来 |
 | --- | --- | --- |
 | `applyNoteInput(transactionId:text:)` | DD-UPD-02 で分けた値を反映する。金額を入れたら `amountNeedsInput = false`、店名を入れたら `merchantNeedsInput = false`。メモは既存のメモがあれば改行して後ろに足す。タグは名前（正規化）で探し、なければ作る | FR-NTF-02, 05, 06, IF-03 |
-| `setCategory(transactionId:categoryId:)` | カテゴリを変える | FR-NTF-03 |
+| `setCategory(transactionId:categoryId:)` | カテゴリを変える。店名のルールを作る（DD-CLS-02） | FR-NTF-03, FR-CAT-06 |
 | `save(_ draft: TransactionDraft)` | 手入力の追加・編集。反映日時は DD-BLD-04 の手入力の規則。編集では `createdAt` を残す | FR-TRX-01, 02 |
+| `saveMerchantRule(_:)`・`deleteMerchantRule(id:)` | 店名のルールの追加・変更・削除。空の店名はエラー。同じ店名・同じ一致のしかたのルールは置き換える | FR-CAT-05 |
+| `saveFixedCost(_:)`・`deleteFixedCost(id:)` | 毎月の支払いの追加・変更・削除。名前が空、金額が 0 以下、日が 1〜31 でないときはエラー。`recordedThrough` は保存済みの値を残す。記録済みの取引は変えない | FR-FIX-01 |
 | `delete(transactionId:)` | 取引だけを消す。取込ログは残し、`transactionId` を外す | DR-03 |
 | `convertToTransfer(transactionId:counterAccountId:)` | 入金なら `accountId = 振替元（counter）`、`transferAccountId = 元の口座`。即時出金なら `transferAccountId = 振替先（counter）`。`type = transfer` | FR-TRX-05 |
 | `reclassifyDebit(transactionId:asCardPaymentOf:)` | `otherDebit` を `cardPayment` にし、`transferAccountId = カード`。DD-REC-03 で内容名を学習 | FR-BAL-06, BR-06 |
@@ -865,15 +902,17 @@ flowchart TD
 
 ```json
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "exportedAt": "2026-12-15T09:00:00Z",
   "accounts": [], "categories": [], "tags": [], "transactions": [],
-  "budgets": [], "budgetAlertLogs": [], "balanceAnchors": [], "rawMails": []
+  "budgets": [], "budgetAlertLogs": [], "balanceAnchors": [], "rawMails": [],
+  "merchantRules": [], "fixedCosts": []
 }
 ```
 
 - `BackupCodec.encode(_ snapshot: BackupSnapshot) -> Data`: `JSONEncoder`、日付は ISO 8601（秒まで。DC-02 により欠けない）、キーは辞書順、整形あり。
-- `BackupCodec.decode(_ data: Data) -> Result<BackupSnapshot, BackupError>`: `formatVersion` がこのアプリの対応する版（1）より大きければ `unsupportedVersion`。形が壊れていれば `corrupted`。
+- `BackupCodec.decode(_ data: Data) -> Result<BackupSnapshot, BackupError>`: `formatVersion` がこのアプリの対応する版（2）より大きければ `unsupportedVersion`。形が壊れていれば `corrupted`。
+- 版 2 で `merchantRules` と `fixedCosts` を足した。版 1 のファイルにはないので、空として読む。
 - 読み込みは `LedgerStore.replaceAll` で全件を置き換える（TBD-10）。
 
 ### 11.2 DD-BAK-02 取引 CSV（IF-05）
@@ -891,10 +930,11 @@ flowchart TD
 | `purgeRawBodies()` | `rawMailRetentionDays > 0` のとき、`receivedAt < now − 日数` で `body != nil` の取込ログのうち、記録したもの（`success`）か処理済み（`isResolved`）の `body` を `nil` にする。記録しなかったメールは残す（DR-04） | アプリが前面に来たとき |
 | `rescheduleBackupReminder(lastExportAt:firstLaunchAt:)` | 有効なら `(lastExportAt ?? firstLaunchAt) + 30 日` に予約（過去ならその 1 時間後）、無効なら取消（FR-BAK-04） | 起動時、書き出し後、設定の変更時 |
 | `fillCardBillingDefaults(issuers:)` | 締め日のないカードのうち、発信元に `defaultBilling` があるものにそれを入れる（FR-BAL-12）。手で決めたものは変えない | 起動時（`AppEnvironment.prepare`） |
-| `reset(.transactions)` | 全データを読み、口座・カテゴリ・タグ・予算だけを残して `replaceAll` する（FR-BAK-05） | 「データを消す」画面 |
+| `recordFixedCosts()` | 支払日が来た毎月の支払いを記録する（DD-FIX-01） | 起動時（`AppEnvironment.prepare`。メールの取込で動いたときも通る）、アプリが前面に来たとき、支払いを保存した直後 |
+| `reset(.transactions)` | 全データを読み、口座・カテゴリ・タグ・予算・店名のルール・毎月の支払いだけを残して `replaceAll` する（FR-BAK-05） | 「データを消す」画面 |
 | `reset(.everything)` | 空で `replaceAll` し、初期カテゴリを入れ直す（FR-BAK-05） | 同上 |
 
-取込の中では保守をしない（SAD RSK-02）。
+取込ユースケースの中では保守をしない（SAD RSK-02）。
 
 ---
 
@@ -936,7 +976,7 @@ sequenceDiagram
 
 ストアは `Application Support/Kakeibo/Kakeibo.store`。フォルダを作るときに `FileProtectionType.completeUntilFirstUserAuthentication` を属性として付ける（NFR-02）。
 
-### 12.3 DD-DAT-01 SwiftData のモデル（スキーマ版 2）
+### 12.3 DD-DAT-01 SwiftData のモデル（スキーマ版 3）
 
 | `@Model` | 対応するドメイン型 | 備考 |
 | --- | --- | --- |
@@ -948,8 +988,10 @@ sequenceDiagram
 | `BudgetAlertLogEntity` | `BudgetAlertLog` | |
 | `BalanceAnchorEntity` | `BalanceAnchor` | |
 | `RawMailEntity` | `RawMail` | `contentHash` で検索する |
+| `MerchantRuleEntity` | `MerchantRule` | 版 3 で追加。`match` は `rawValue` の文字列 |
+| `FixedCostEntity` | `FixedCost` | 版 3 で追加。`startMonth`・`recordedThrough` は `"2027-01"` の形 |
 
-関連（`@Relationship`）は使わず、ID で参照する（ドメイン型との変換を単純にするため）。各エンティティの `id` に `@Attribute(.unique)` を付ける。スキーマは `KakeiboSchemaV2: VersionedSchema` とし、`KakeiboMigrationPlan` は版 1 → 版 2 の `lightweight` の段階を持つ（DR-06）。版 1 は `KakeiboSchemaV1` の中に締め日の列のない `AccountEntity` を残し、ほかのモデルは版 1 と 2 で同じ型を使う。`StoreLocation.makeContainer(url:)` は指定した場所のストアを移行して開く（試験用）。
+関連（`@Relationship`）は使わず、ID で参照する（ドメイン型との変換を単純にするため）。各エンティティの `id` に `@Attribute(.unique)` を付ける。スキーマは `KakeiboSchemaV3: VersionedSchema` とし、`KakeiboMigrationPlan` は版 1 → 版 2、版 2 → 版 3 の `lightweight` の段階を持つ（DR-06）。版 1 は `KakeiboSchemaV1` の中に締め日の列のない `AccountEntity` を残し、ほかのモデルはどの版も同じ型を使う。版 3 は版 2 に 2 つのモデルを足したもの。`StoreLocation.makeContainer(url:)` は指定した場所のストアを移行して開く（試験用）。
 
 ### 12.4 DD-DAT-02 `SwiftDataLedgerStore`
 
@@ -1029,6 +1071,8 @@ struct ImportMailIntent: AppIntent {
 | DD-UI-12 | `ResetDataView`（UI-05） | 「取引を消す」「すべて消す」。確認ダイアログで元に戻せないことを示す | DD-MNT-01 |
 | DD-UI-13 | `Theme`・`IconBadge`・`RateBar`・`CardBox`（見た目の共通部品） | 大項目の色は初期カテゴリの `key` で固定し（未分類だけ灰色）、ユーザーが作ったものは並び順で決める。カテゴリのない種別（振替・カード代金・入金）は種別のアイコン。アイコンは色で塗った丸に白い記号。口座は並び順で色を決める（銀行は青系、カードは赤系）。使えるお金の枠は橙から桃色のグラデーション（マイナスなら暗い赤と「足りません」の表示）。枠の見出しは色の付いた四角のアイコン。アプリの基本色（ボタン・タブ）は橙。予算の棒は 80% で橙、100% で赤。色だけで意味を伝えず名前と金額を必ず並べる（NFR-06）。取引の 1 行（`TransactionRow`）と口座の行の先頭に丸いアイコンを付ける | — |
 | DD-UI-14 | `ImportHistoryView`・`RawMailDetailView`（UI-05） | その他 → 取り込んだメール。ショートカットからの呼び出し（DD-INT-02。結果がなければ「途中で止まりました」。開くと控えのメールと「もう一度読む」。控えを `importMail` に渡し、重複はハッシュで防ぐ）と、受け取ったメールの一覧（新しい順。記録した・対象外・未解析・処理済み）。メールを開くと差出人・件名・本文。対象外・未解析なら「もう一度読む」（DD-IMP-05）。口座の編集（DD-UI-05）に「ほかの口座にまとめる」（DD-UPD-04） | DD-IMP-05, DD-UPD-04 |
+| DD-UI-15 | `MerchantRulesView`・`MerchantRuleEditView`（UI-05） | その他 → お店ごとのカテゴリ。ルールの一覧（店名・合わせ方・カテゴリ）、追加・編集・スワイプで削除。取引の編集画面では、メールから取り込んだ取引に「カテゴリを変えると、次から同じお店に同じカテゴリがつきます」と出す | DD-CLS-01, 02 |
+| DD-UI-16 | `FixedCostsView`・`FixedCostEditView`（UI-05） | その他 → 毎月の支払い。毎月の合計、一覧（名前・支払う日・口座・次に記録する日・金額）、追加（今月から / 来月から）・編集・やめる。メールが届く支払いを入れないように注意を出す | DD-FIX-01 |
 
 **サンプルで試す（FR-IMP-17）**: 同梱のサンプル（`Resources/Samples/samples.json`、架空の値）を、メモリ上の `LedgerStore` を使う別の `ImportUseCase` に通し、結果（選ばれたテンプレート、取り出した項目、作られる取引）を表示する。実データには保存しない。
 
@@ -1068,6 +1112,8 @@ struct ImportMailIntent: AppIntent {
 | DD-REC-03 | C-07 | FR-BAL-06, BR-06 | `Reconcile/Reconcilers.swift`（`DebitLabelLearner`） |
 | DD-REC-04 | C-07 | FR-BAL-14, BR-17 | `Reconcile/Reconcilers.swift`（`ManualCardPaymentMatcher`）、`Import/ImportUseCase.swift` |
 | DD-DOM-10, DD-BIL-01〜03 | C-09 | FR-BAL-11〜16, BR-16〜19 | `Ledger/CardBilling.swift` |
+| DD-DOM-11, DD-CLS-01, 02 | C-10, C-20, C-03 | FR-CAT-05, 06 | `Domain/Rules.swift`、`Import/TransactionBuilder.swift`、`UseCases/TransactionUpdater.swift` |
+| DD-DOM-12, DD-FIX-01 | C-16, C-20 | FR-FIX-01 | `Domain/Rules.swift`、`UseCases/MaintenanceUseCase.swift` |
 | DD-BAL-01 | C-09 | FR-BAL-07, FR-IMP-13, BR-02, BR-04 | `Ledger/BalanceCalculator.swift`（`StatusResolver`） |
 | DD-BAL-02〜04 | C-09 | FR-BAL-02, 04, 09, 10, BR-07, BR-11 | `Ledger/BalanceCalculator.swift` |
 | DD-CAL-01, 02 | C-08 | FR-SUM-01, 02, 04, FR-TRX-03, BR-10 | `Ledger/LedgerCalculator.swift` |
@@ -1078,12 +1124,12 @@ struct ImportMailIntent: AppIntent {
 | DD-UPD-01, 02 | C-20 | FR-NTF-02, 03, 05, 06, FR-TRX-01〜05, FR-BAL-03, 06, FR-IMP-14, DR-03, IF-03 | `UseCases/TransactionUpdater.swift`、`UseCases/NoticeFormatter.swift`（`NoteInputParser`） |
 | DD-NTC-01, DD-FMT-01 | C-11（文言）, C-01 | FR-NTF-01, 04, 06, FR-BUD-05 | `UseCases/NoticeFormatter.swift`、`Domain/YenFormatter.swift` |
 | DD-BAK-01, 02 | C-13 | FR-BAK-01〜03, IF-04, IF-05 | `Backup/BackupCodec.swift`（`CSVExporter` を含む） |
-| DD-MNT-01 | C-16 | DR-04, FR-BAK-04, FR-BAK-05, FR-BAL-12 | `UseCases/MaintenanceUseCase.swift` |
+| DD-MNT-01 | C-16 | DR-04, FR-BAK-04, FR-BAK-05, FR-BAL-12, FR-FIX-01 | `UseCases/MaintenanceUseCase.swift` |
 | DD-APP-01, 02 | C-16, C-12 | NFR-02, NFR-09, NFR-12 | `App/Kakeibo/App/KakeiboApp.swift`・`AppEnvironment.swift`、`App/project.yml` |
 | DD-DAT-01〜03 | C-12 | DR-01, DR-05, DR-06, FR-CAT-01 | `App/Kakeibo/Persistence/Entities.swift`・`SwiftDataLedgerStore.swift` |
 | DD-INT-01 | C-02 | FR-IMP-01, 02, IF-01 | `App/Kakeibo/Intents/ImportMailIntent.swift` |
 | DD-INT-02 | C-02 | FR-IMP-24 | `App/Kakeibo/Intents/ImportLog.swift`（呼び出しの最初に UserDefaults へ書き、終わったら結果を書く。差出人・件名・本文の控えも残す。最近 50 回。端末の中だけ） |
 | DD-NTF-01, 02 | C-11 | FR-NTF-01〜06, FR-IMP-18, FR-BUD-05, FR-BAK-04 | `App/Kakeibo/Notifications/UserNotificationNotifier.swift`・`NotificationResponder.swift` |
 | DD-SET-01 | C-15 | FR-NTF-04, DR-04 | `App/Kakeibo/App/AppEnvironment.swift`（`AppSettings`） |
-| DD-UI-01〜14 | C-01 | UI-01〜08, FR-TRX-*, FR-SUM-*, FR-BUD-*, FR-BAL-*, FR-IMP-14〜17, FR-NTF-07, FR-BAK-*, NFR-06 | `App/Kakeibo/Views/*.swift`（`LedgerData` を含む） |
+| DD-UI-01〜16 | C-01 | UI-01〜08, FR-CAT-05, FR-FIX-01, FR-TRX-*, FR-SUM-*, FR-BUD-*, FR-BAL-*, FR-IMP-14〜17, FR-NTF-07, FR-BAK-*, NFR-06 | `App/Kakeibo/Views/*.swift`（`LedgerData` を含む） |
 | DD-CI-01 | — | CON-08 | `.github/workflows/ci.yml` |
