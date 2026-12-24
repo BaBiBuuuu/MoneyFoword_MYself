@@ -3,9 +3,9 @@
 | 項目 | 内容 |
 | --- | --- |
 | 文書番号 | SDD-001 |
-| 版 | 1.10 |
+| 版 | 1.11 |
 | 作成日 | 2026-12-15 |
-| 上流 | [01_SRS.md](01_SRS.md)（SRS-001 1.9）、[02_SAD.md](02_SAD.md)（SAD-001 1.4） |
+| 上流 | [01_SRS.md](01_SRS.md)（SRS-001 1.10）、[02_SAD.md](02_SAD.md)（SAD-001 1.5） |
 | 範囲 | MVP のコンポーネント（SAD 4.3 節で MVP のもの）。v1・EXT のものは扱わない |
 | 次の文書 | [04_UT.md](04_UT.md)（単体試験）、[05_IT.md](05_IT.md)（結合試験）、[06_ST.md](06_ST.md)（システム試験） |
 
@@ -24,6 +24,7 @@
 | 1.8 | 2026-12-17 | 呼び出しの記録にメールの控えを残し、そこから読み直せるようにした（DD-INT-02・DD-UI-14）。記録しなかったメールの本文は保持日数を過ぎても消さない（DD-MNT-01） |
 | 1.9 | 2026-12-20 | 転送されたメールを元のメールとして読む（DD-PAR-08、`ForwardedMail`）。転送と元のメールの両方が届いても二重に記録しない（DD-IMP-01） |
 | 1.10 | 2026-12-23 | 店名のルール（DD-DOM-11、DD-CLS-01・02、DD-UI-15）と毎月決まった支払い（DD-DOM-12、DD-FIX-01、DD-UI-16）を設計した。スキーマ版 3（DD-DAT-01）、バックアップの形式の版 2（DD-BAK-01） |
+| 1.11 | 2026-12-24 | まとめて渡った本文を 1 通ずつ順に読む（DD-PAR-09、DD-IMP-04）。空のメールの理由 `emptyBody`（DD-PAR-06）。届いたメールの受け取りとやり直し（DD-INT-03、`MailReceiver`） |
 
 ---
 
@@ -305,7 +306,8 @@ public enum ParseFailure: Equatable, Sendable {
     case noTemplateForSubject          // 登録済みの差出人だが件名が合わない
     case unknownSender(String)         // 差出人がアドレスでなく、件名・本文でも決まらない
     case unsplittableBatch(Int)        // まとめて渡ったメールを分けられない（DD-IMP-04）
-    case ambiguousBatch(Int)           // まとめて渡ったメールに同じ種類が複数ある（DD-IMP-04）
+    case ambiguousBatch(Int)           // まとめて渡った本文の残りに、この 1 通の内容がない（DD-IMP-04）
+    case emptyBody                     // 中身が空のまま渡された（FR-IMP-26）
     case missingField(String)          // 必須項目が取れない
     case invalidValue(field: String, raw: String)  // 金額・日付に変換できない
 }
@@ -432,7 +434,7 @@ public struct ParsedMail: Equatable, Sendable {
 2. `priority` の大きい順、同じなら `id` の辞書順に並べる。
 3. 件名・本文の条件をすべて満たす最初の 1 つを選ぶ。
 4. なければ、差出人がいずれかの発信元（DD-TPL-02）の `senders` に含まれるなら `failed(nil, .noTemplateForSubject)`。どの発信元にも含まれないメールアドレスなら `notApplicable`。
-5. DD-PAR-07 差出人がメールアドレスでないとき（ショートカットの「差出人」に連絡先の名前だけが入る場合など）は、全テンプレートを 2. の順に並べ、件名・本文の条件を満たすものを順に解析する。最初に `parsed` か `ignored` になったものを結果とする。すべて `failed` なら最初の `failed` を返す。条件を満たすものが 1 つもなければ、件名・本文がどちらも空なら `notApplicable`、そうでなければ `failed(nil, .unknownSender(差出人))` を返す。どちらも未解析トレイに入り、差出人が見える。
+5. DD-PAR-07 差出人がメールアドレスでないとき（ショートカットの「差出人」に連絡先の名前だけが入る場合など）は、全テンプレートを 2. の順に並べ、件名・本文の条件を満たすものを順に解析する。最初に `parsed` か `ignored` になったものを結果とする。すべて `failed` なら最初の `failed` を返す。条件を満たすものが 1 つもなければ、件名・本文がどちらも空なら `failed(nil, .emptyBody)`、そうでなければ `failed(nil, .unknownSender(差出人))` を返す。どちらも未解析トレイに入り、差出人が見える。
 
 ### 4.7.1 DD-PAR-08 転送されたメール `ForwardedMail.unwrap(_:) -> MailInput?`（FR-IMP-25）
 
@@ -458,6 +460,12 @@ flowchart LR
 ```
 
 二重の記録を防ぐ（DD-IMP-01）: 取引を新しく作る（`insert`）前に、同じテンプレート・口座・利用日時（分まで）・金額の取引を探す。今のメールが転送なら、見つかれば重複。今のメールが転送でなければ、見つかった取引の元のメールが転送のときだけ重複とする（転送が絡まない同じ金額の買い物 2 回は、今までどおり別の取引）。重複のときは、メールを対象外（理由「転送されたメールと元のメールで、同じ取引がもう記録されています」）として残し、`duplicate` を返す。
+
+### 4.7.2 DD-PAR-09 つながった本文の残り `TemplateEngine.remainder(after:catalog:) -> String`（FR-IMP-23）
+
+本文に何通分もつながっているとき、解析した 1 通（`ParsedMail`）より後ろの本文を返す。正規化した本文で、種別ごとの必須項目（表 4.10）と `required` の項目それぞれの最初の一致を探し、いちばん後ろの一致の直後で切る。なくてもよい項目（カード名など）は、次のメールのものに一致することがあるので使わない。
+
+本文が空で、結果が `missingField` か `unknownSender` のときは、理由を `emptyBody` に置き換える（DD-PAR-06）。件名だけで取込しないと決まるもの、件名が合わないもの、金額を書かない振込入金は、今までどおり。
 
 ### 4.8 DD-TPL-02 発信元 `issuers.json`
 
@@ -786,15 +794,16 @@ flowchart TD
     SP -- "single（差出人が 1 行）" --> ONE["1 通として DD-IMP-01 の流れ"]
     SP -- "unsplittable（件名の行数が合わない）" --> F1["全体を failed（unsplittableBatch）で取込ログに残す"]
     SP -- "items（差出人 i と件名 i の組）" --> L["i = 1…n を順に"]
-    L --> P{"TemplateEngine.parse<br/>同じテンプレートが前にあった？"}
+    L --> P{"全体の本文では解析できるのに<br/>残りの本文では解析できない？"}
     P -- はい --> F2["failed（ambiguousBatch）で取込ログに残す"]
-    P -- いいえ --> ONE2["1 通として DD-IMP-01 の流れ<br/>（本文はつながったまま）"]
+    P -- いいえ --> ONE2["残りの本文を読んで DD-IMP-01 の流れ<br/>読んだ分を除く（DD-PAR-09）"]
     F2 & ONE2 --> R(["結果は、ignored・duplicate でない最初のもの<br/>なければ最初のもの"])
 ```
 
 - 差出人は空行を除いて 2 行以上のとき、まとめ渡しとみなす。件名は前後の空白を除いてから改行で分ける。
 - 重複の判定（DD-HSH-02）は、1 通ずつ `MailHasher.hash(item, part: "i/n 件名")` で行う。`part` が `nil`（1 通だけ）のときは従来と同じ値になる。
-- 本文がつながっているので、同じテンプレートのメールが 2 通以上あると、どれも最初の 1 通の内容を読んでしまう。そのため 2 通目からは未解析トレイに入れ、本文から取引を作ってもらう。
+- 本文は差出人と同じ順につながっているとみなす。取込ログの本文とハッシュは、つながったままの全体を使う（前の版と同じ値になり、版を上げても二重にならない）。
+- 差出人が 1 行（`single`）でも、本文から日付を取るテンプレートなら、残りの本文を同じテンプレートで読めなくなるまで読み、2 件目からも記録する（`part` は `#2`, `#3`…）。日時・口座・金額が同じ取引があれば記録しない。転送されたメールではしない。
 
 ### 9.1.2 DD-IMP-05 もう一度読む `reread(rawMailId:) -> ImportOutcome`（FR-IMP-24）
 
@@ -814,6 +823,7 @@ flowchart TD
 
 - 1 通のメールは `part` に元のメールの id を入れるので、元のハッシュと重ならず、2 回読むと 2 回目は `duplicate` になる。
 - まとめ渡しは 1 通ずつのハッシュ（DD-IMP-04）を使うので、ショートカットから同じものがもう一度渡っても二重にならない。
+- 理由が `ambiguousBatch` のメールは、本文に全員分がつながっている。もう記録してある取引（同じテンプレート・口座・日時・金額）を除いて残りだけを記録し、新しく記録するものがなければ未解析のまま残す。
 - 元のメールは消さずに残す（結果は元のまま、`isResolved` を `true`）。保存に失敗したときは処理済みにしない。
 - `ImportService.reread(rawMailId:)` は取込と同じ順番待ちに並べる（DD-IMP-02）。
 
@@ -831,6 +841,8 @@ flowchart TD
 | `debitFailed(summary)` | `引落未済を記録しました: 三井住友銀行 52,000円 ミツイスミトモカード（再引落 1/5）` |
 | `duplicate` | `取込済みのメールです` |
 | `ignored` | `対象外のメールです` |
+| `failed(.emptyBody)` | `メールの中身が空でした。未解析トレイを確認してください` |
+| `failed(.storeError)` | `保存できませんでした。未解析トレイになければ、次にアプリを開いたときに取り込みます` |
 | `failed(reason)` | `解析できませんでした。未解析トレイを確認してください` |
 
 金額の表示は `showAmountInNotification` に関係なく文字列に含める（ショートカットの実行結果はユーザーにしか見えないため）。
@@ -1019,16 +1031,34 @@ struct ImportMailIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let now = Date()
         let mail = MailInput(body: body ?? "", subject: subject ?? "", sender: sender ?? "", receivedAt: receivedAt ?? now)
-        let logId = ImportLog.begin(mail, at: now)          // DD-INT-02
-        await AppEnvironment.shared.prepare()
-        let outcome = await AppEnvironment.shared.importService.importMail(mail)
-        ImportLog.finish(logId, message: outcome.message)
-        return .result(value: outcome.message)
+        return .result(value: await MailReceiver.receive(mail, at: now, env: { .shared }))   // DD-INT-03
     }
 }
 ```
 
 `perform` は KakeiboCore の失敗を例外にしない（AD-09）。引数はすべて省略できる（1.7）。必須にすると、メールの本文や件名が空のときショートカットが入力を求めて止まり、アプリが呼ばれないため記録も残らない。空のときは空文字・今の時刻で取り込む。MVP では `AppShortcutsProvider` に登録しない（引数が必須のインテントを登録すると Siri の言い回しの定義が要るため）。アクションはショートカット App の「Kakeibo」から選べる。
+
+### 12.6.1 DD-INT-03 受け取りとやり直し `MailReceiver`（FR-IMP-26）
+
+省電力モードや裏での動作の制限で、iPhone が取込の途中でアプリを止めることがある。先に控えを書き（DD-INT-02）、結果まで書けなかったものを、次にアプリが開いたときに控えから取り込む。
+
+```mermaid
+flowchart TD
+    A(["receive(mail)"]) --> B["ImportLog.begin（控えを書く）"]
+    B --> S{"保存先を開けた？"}
+    S -- いいえ --> K["結果を書かずに終える"]
+    S -- はい --> I["prepare → importMail"]
+    I -- storeError --> K
+    I -- それ以外 --> F["ImportLog.finish（結果を書く）"]
+    I -. "iPhone に止められた" .-> K
+    K --> R(["次に開いたとき retryUnfinished"])
+    R --> C["ImportLog.claimUnfinished<br/>結果のない行を古い順に受け取る"]
+    C --> S
+```
+
+- `retryUnfinished` は起動時と前面に来たとき（`KakeiboApp`）に呼ぶ。`claimUnfinished` は受け取った行を取込中の印（プロセスの中だけ）に入れるので、同時に呼んでも二重にやり直さない。いま取込中の行も対象にしない。
+- 記録したあと結果を書く前に止まったメールは、ハッシュ（DD-HSH-02）が同じなので `duplicate` になる。
+- 保存先を開けないときの `AppEnvironment` はメモリの上で動く。そこに記録すると消えるので、取り込まずに控えだけ残す。
 
 ### 12.7 DD-NTF-01 `UserNotificationNotifier`
 
@@ -1102,6 +1132,7 @@ struct ImportMailIntent: AppIntent {
 | DD-PAR-06 | C-04 | FR-IMP-05〜07 | `Templates/TemplateEngine.swift` |
 | DD-PAR-07 | C-04 | FR-IMP-05 | `Templates/TemplateEngine.swift` |
 | DD-PAR-08 | C-04 | FR-IMP-25 | `Templates/ForwardedMail.swift`、`Templates/TemplateEngine.swift`、`Import/ImportUseCase.swift`（`hasSameTransaction`） |
+| DD-PAR-09 | C-04 | FR-IMP-23 | `Templates/TemplateEngine.swift`（`remainder`、`hasDateInBody`） |
 | DD-TPL-01, 02 | C-05 | FR-TPL-01, FR-IMP-15 | `Templates/MailTemplate.swift`（`Issuer` を含む）、`Resources/Templates/issuers.json` |
 | DD-TPL-03, 04 | C-05 | FR-TPL-01, FR-TPL-02, NFR-11 | `Templates/TemplateCatalog.swift` |
 | DD-TPL-05 | C-05 | FR-IMP-08〜10, FR-IMP-19, FR-IMP-20 | `Resources/Templates/*.json`、見本 `Resources/Samples/samples.json`・`Templates/SampleMails.swift` |
@@ -1129,6 +1160,7 @@ struct ImportMailIntent: AppIntent {
 | DD-DAT-01〜03 | C-12 | DR-01, DR-05, DR-06, FR-CAT-01 | `App/Kakeibo/Persistence/Entities.swift`・`SwiftDataLedgerStore.swift` |
 | DD-INT-01 | C-02 | FR-IMP-01, 02, IF-01 | `App/Kakeibo/Intents/ImportMailIntent.swift` |
 | DD-INT-02 | C-02 | FR-IMP-24 | `App/Kakeibo/Intents/ImportLog.swift`（呼び出しの最初に UserDefaults へ書き、終わったら結果を書く。差出人・件名・本文の控えも残す。最近 50 回。端末の中だけ） |
+| DD-INT-03 | C-02 | FR-IMP-26 | `App/Kakeibo/Intents/MailReceiver.swift`、`App/Kakeibo/App/KakeiboApp.swift`（起動時・前面でのやり直し） |
 | DD-NTF-01, 02 | C-11 | FR-NTF-01〜06, FR-IMP-18, FR-BUD-05, FR-BAK-04 | `App/Kakeibo/Notifications/UserNotificationNotifier.swift`・`NotificationResponder.swift` |
 | DD-SET-01 | C-15 | FR-NTF-04, DR-04 | `App/Kakeibo/App/AppEnvironment.swift`（`AppSettings`） |
 | DD-UI-01〜16 | C-01 | UI-01〜08, FR-CAT-05, FR-FIX-01, FR-TRX-*, FR-SUM-*, FR-BUD-*, FR-BAL-*, FR-IMP-14〜17, FR-NTF-07, FR-BAK-*, NFR-06 | `App/Kakeibo/Views/*.swift`（`LedgerData` を含む） |
