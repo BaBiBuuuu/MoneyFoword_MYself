@@ -22,13 +22,16 @@ struct ImportHistoryView: View {
                             Text(e.message ?? "途中で止まりました")
                                 .font(.caption)
                                 .foregroundStyle(e.message == nil ? Color.red : Color.secondary)
+                            if e.bodyLength == 0 {
+                                Text("本文が空のまま届きました").font(.caption).foregroundStyle(.orange)
+                            }
                         }
                     }
                 }
             } header: {
                 Text("ショートカットからの呼び出し")
             } footer: {
-                Text("ショートカットがアプリを呼ぶたびに 1 行増えます（最近 50 回）。届いたメールの控えも残るので、開いて「もう一度読む」を押せます。メールが届いたのにここに行がなければ、ショートカットからアプリまで届いていません。")
+                Text("ショートカットがアプリを呼ぶたびに 1 行増えます（最近 50 回）。届いたメールの控えも残るので、開いて「もう一度読む」を押せます。途中で止まったものは、次にアプリを開いたときに自動でもう一度取り込みます。メールが届いたのにここに行がなければ、ショートカットからアプリまで届いていません。")
             }
 
             Section {
@@ -200,7 +203,7 @@ struct RawMailDetailView: View {
         let outcome = await AppEnvironment.shared.importService.reread(rawMailId: raw.id)
         working = false
         switch outcome {
-        case .duplicate: resultMessage = "このメールは、もう読み直してあります"
+        case .duplicate: resultMessage = "新しく記録するものはありませんでした（もう記録してあるか、内容が見つかりません）"
         case .failed(.notRereadable): resultMessage = ParseFailure.notRereadable.description
         default: resultMessage = outcome.message
         }

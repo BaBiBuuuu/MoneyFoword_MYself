@@ -206,9 +206,9 @@ final class ParsingTests: XCTestCase {
         let other = Fixtures.mail(sender: "お店", subject: "キャンペーンのお知らせ", body: "x")
         XCTAssertEqual(TemplateEngine.parse(other, catalog: Fixtures.catalog),
                        .failed(templateId: nil, reason: .unknownSender("お店")))
-        // 何も入っていなければ対象外
+        // 何も入っていなければ、捨てずに失敗とする
         let empty = Fixtures.mail(sender: "", subject: "", body: "")
-        XCTAssertEqual(TemplateEngine.parse(empty, catalog: Fixtures.catalog), .notApplicable)
+        XCTAssertEqual(TemplateEngine.parse(empty, catalog: Fixtures.catalog), .failed(templateId: nil, reason: .emptyBody))
     }
 
     func test_UT127_まとめて渡ったメールを1通ずつに分ける() {

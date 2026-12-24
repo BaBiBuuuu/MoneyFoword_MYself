@@ -16,7 +16,7 @@ struct InboxView: View {
                     RawMailView(mail: mail, actions: true)
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(mail.subject).lineLimit(1)
+                        Text(mail.subject.isEmpty ? "（件名なし）" : mail.subject).lineLimit(1)
                         Text("\(Fmt.dateTime(mail.receivedAt)) · \(SenderAddress.extract(mail.sender))")
                             .font(.caption).foregroundStyle(.secondary)
                         if let reason = mail.failureReason {

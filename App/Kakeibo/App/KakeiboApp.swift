@@ -15,6 +15,7 @@ struct KakeiboApp: App {
                 .environment(AppRouter.shared)
                 .task {
                     await AppEnvironment.shared.prepare()
+                    await MailReceiver.retryUnfinished(env: .shared)
                     await data.reload()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .ledgerDidChange)) { _ in
@@ -25,6 +26,7 @@ struct KakeiboApp: App {
             guard phase == .active else { return }
             Task {
                 await AppEnvironment.shared.runMaintenance()
+                await MailReceiver.retryUnfinished(env: .shared)
                 await data.reload()
             }
         }

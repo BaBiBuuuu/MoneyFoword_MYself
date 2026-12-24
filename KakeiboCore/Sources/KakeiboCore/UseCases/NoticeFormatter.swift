@@ -22,7 +22,8 @@ public enum NoticeFormatter {
     }
 
     public static func unparsed(_ mail: RawMail) -> UnparsedNotice {
-        UnparsedNotice(rawMailId: mail.id, title: "未解析のメールがあります", body: mail.subject)
+        UnparsedNotice(rawMailId: mail.id, title: "未解析のメールがあります",
+                       body: mail.subject.isEmpty ? (mail.failureReason ?? "（件名なし）") : mail.subject)
     }
 
     public static func budget(_ alert: BudgetAlertEvaluator.Alert, month: YearMonth, categories: [Category]) -> BudgetNotice {

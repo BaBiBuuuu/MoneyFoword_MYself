@@ -25,6 +25,15 @@ public final class CompiledRegex: @unchecked Sendable {
         }
     }
 
+    /// 最初の一致の終わりの位置（UTF-16）。一致しなければ nil
+    func firstMatchEnd(in text: String) -> Int? {
+        let ns = text as NSString
+        guard let m = regex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        return m.range.location + m.range.length
+    }
+
     public func matches(_ text: String) -> Bool {
         let ns = text as NSString
         return regex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: ns.length)) != nil

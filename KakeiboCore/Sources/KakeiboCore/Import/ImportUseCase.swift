@@ -18,6 +18,8 @@ public enum ImportOutcome: Equatable, Sendable {
         case .debitFailed(_, let s): return "引落未済を記録しました: \(s)"
         case .duplicate: return "取込済みのメールです"
         case .ignored: return "対象外のメールです"
+        case .failed(.emptyBody): return "メールの中身が空でした。未解析トレイを確認してください"
+        case .failed(.storeError): return "保存できませんでした。未解析トレイになければ、次にアプリを開いたときに取り込みます"
         case .failed: return "解析できませんでした。未解析トレイを確認してください"
         }
     }
@@ -53,7 +55,7 @@ public struct ImportUseCase: Sendable {
     public func execute(_ mail: MailInput) async -> ImportOutcome {
         switch MailBatch.split(mail) {
         case .single:
-            return await executeOne(mail, part: nil)
+            return await executeSingle(mail, part: nil)
         case .unsplittable(let count):
             return await failOne(mail, part: nil, templateId: nil, reason: .unsplittableBatch(count))
         case .items(let items):
@@ -61,7 +63,6 @@ public struct ImportUseCase: Sendable {
         }
     }
 
-    /// DD-IMP-04 まとめて渡ったメールを 1 通ずつ取り込む。結果は、対象外・重複でない最初のもの
     /// DD-IMP-05 記録しなかった（対象外・未解析）メールを、今の解析でもう一度読む（FR-IMP-24）。
     /// 元のメールは残して処理済みにする。同じメールを 2 回読んでも二重に記録しない
     public func reread(rawMailId: UUID) async -> ImportOutcome {
@@ -70,13 +71,18 @@ public struct ImportUseCase: Sendable {
         guard var raw = found, raw.result != .success, let body = raw.body else { return .failed(reason: .notRereadable) }
         let mail = MailInput(body: body, subject: raw.subject, sender: raw.sender, receivedAt: raw.receivedAt)
         let part = "reread " + raw.id.uuidString
+        // まとめて届いた中で内容が見つからなかったメール。本文には全員分がつながっているので、
+        // もう記録してある分を除いて、残っている分だけを記録する
+        let fromBatch = raw.failureReason?.contains("通まとめて届いたメール") ?? false
         let outcome: ImportOutcome
         switch MailBatch.split(mail) {
-        case .single: outcome = await executeOne(mail, part: part)
+        case .single: outcome = await executeSingle(mail, part: part, skipExisting: fromBatch)
         case .unsplittable(let count): outcome = await failOne(mail, part: part, templateId: nil, reason: .unsplittableBatch(count))
         case .items(let items): outcome = await executeBatch(items)
         }
         if case .failed(.storeError) = outcome { return outcome }
+        // 新しく記録できたものがなければ、未解析のまま残す
+        if fromBatch, outcome == .duplicate { return outcome }
         raw.isResolved = true
         var c = ChangeSet()
         c.upsertRawMails = [raw]
@@ -84,27 +90,55 @@ public struct ImportUseCase: Sendable {
         return outcome
     }
 
+    /// 1 通として渡ったメールを取り込む。本文に同じ種類の利用が何件も入っていれば、全部記録する（DD-IMP-04）
+    private func executeSingle(_ mail: MailInput, part: String?, skipExisting: Bool = false) async -> ImportOutcome {
+        var outcomes = [await executeOne(mail, part: part, skipExisting: skipExisting)]
+        if let catalog, ForwardedMail.unwrap(mail) == nil,
+           case .parsed(let first) = TemplateEngine.parse(mail, catalog: catalog),
+           TemplateEngine.hasDateInBody(first.template) {
+            var view = mail
+            view.body = TemplateEngine.remainder(after: first, catalog: catalog)
+            var n = 2
+            while n <= 30, case .parsed(let next) = TemplateEngine.parse(view, catalog: catalog),
+                  next.template.id == first.template.id {
+                // 差出人が 1 人分しかないので、日時も金額も同じものは同じ利用の繰り返しとみなす
+                outcomes.append(await executeOne(mail, part: [part, "#\(n)"].compactMap { $0 }.joined(separator: " "),
+                                                 reading: view, skipExisting: true))
+                view.body = TemplateEngine.remainder(after: next, catalog: catalog)
+                n += 1
+            }
+        }
+        return Self.notable(outcomes)
+    }
+
+    /// 何通分かの結果を代表する 1 つ。対象外・重複でない最初のもの
+    private static func notable(_ outcomes: [ImportOutcome]) -> ImportOutcome {
+        outcomes.first { $0 != .ignored && $0 != .duplicate } ?? outcomes.first ?? .ignored
+    }
+
+    /// DD-IMP-04 まとめて渡ったメールを 1 通ずつ取り込む。本文は差出人と同じ順につながっているので、
+    /// 1 通読むたびに、その分を除いた残りから次の 1 通を読む
     private func executeBatch(_ items: [MailInput]) async -> ImportOutcome {
         var outcomes: [ImportOutcome] = []
-        var seenTemplates = Set<String>()
+        var rest = TextNormalizer.normalize(items.first?.body ?? "")
         for (i, item) in items.enumerated() {
             let part = "\(i + 1)/\(items.count) \(item.subject)"
-            // 本文は全員分がつながっているので、同じテンプレートの 2 通目からは内容を決められない
-            if let catalog, case .parsed(let p) = TemplateEngine.parse(item, catalog: catalog),
-               !seenTemplates.insert(p.template.id).inserted {
-                outcomes.append(await failOne(item, part: part, templateId: p.template.id,
-                                              reason: .ambiguousBatch(items.count)))
+            if let catalog, case .parsed(let whole) = TemplateEngine.parse(item, catalog: catalog) {
+                var view = item
+                view.body = rest
+                if case .parsed(let p) = TemplateEngine.parse(view, catalog: catalog), p.template.id == whole.template.id {
+                    outcomes.append(await executeOne(item, part: part, reading: view))
+                    rest = TemplateEngine.remainder(after: p, catalog: catalog)
+                } else {
+                    // 残りの本文にこの 1 通の内容がない
+                    outcomes.append(await failOne(item, part: part, templateId: whole.template.id,
+                                                  reason: .ambiguousBatch(items.count)))
+                }
                 continue
             }
             outcomes.append(await executeOne(item, part: part))
         }
-        let notable = outcomes.first { o in
-            switch o {
-            case .ignored, .duplicate: return false
-            default: return true
-            }
-        }
-        return notable ?? outcomes.first ?? .ignored
+        return Self.notable(outcomes)
     }
 
     /// 取込ログを失敗として残す（重複なら何もしない）
@@ -120,7 +154,10 @@ public struct ImportUseCase: Sendable {
         return await saveFailure(raw, templateId: templateId, reason: reason)
     }
 
-    private func executeOne(_ mail: MailInput, part: String?) async -> ImportOutcome {
+    /// reading: まとめて渡った本文のうち、この 1 通として読む部分。重複の判定と保存には元の `mail` を使う。
+    /// skipExisting: 同じ種類・口座・日時・金額の取引がもうあれば、何も残さず重複とする
+    private func executeOne(_ mail: MailInput, part: String?, reading: MailInput? = nil,
+                            skipExisting: Bool = false) async -> ImportOutcome {
         let hash = MailHasher.hash(mail, part: part)
         do {
             if try await store.rawMailExists(contentHash: hash) { return .duplicate }
@@ -136,7 +173,7 @@ public struct ImportUseCase: Sendable {
         }
 
         let parsed: ParsedMail
-        switch TemplateEngine.parse(mail, catalog: catalog) {
+        switch TemplateEngine.parse(reading ?? mail, catalog: catalog) {
         case .notApplicable:
             raw.result = .ignored
             return await saveIgnored(raw)
@@ -168,6 +205,7 @@ public struct ImportUseCase: Sendable {
             var kind = 0 // 0: recorded, 1: reconciled, 2: debitFailed
             switch plan {
             case .insert(let t, let accountChanges):
+                if skipExisting, try await hasSameTransaction(t, forwarded: true) { return .duplicate }
                 // DD-PAR-08 転送されたメールと元のメールが両方届くことがある。どちらかが転送で、
                 // 同じテンプレート・口座・利用日時（分まで）・金額の取引がすでにあれば、二重にしない
                 if try await hasSameTransaction(t, forwarded: ForwardedMail.unwrap(mail) != nil) {

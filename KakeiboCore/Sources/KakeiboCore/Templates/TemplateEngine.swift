@@ -10,6 +10,8 @@ public enum ParseFailure: Error, Equatable, Sendable, CustomStringConvertible {
     case unsplittableBatch(Int)
     /// まとめて渡ったメールに同じ種類のものが複数あり、どれの内容か決められない
     case ambiguousBatch(Int)
+    /// 件名は届いたが本文が空、または何も入っていない（iPhone が本文を取り終える前に渡したときなど）
+    case emptyBody
     /// 必須項目が取れない
     case missingField(String)
     /// 金額・日付に変換できない
@@ -28,7 +30,8 @@ public enum ParseFailure: Error, Equatable, Sendable, CustomStringConvertible {
         case .noTemplateForSubject: return "対応するテンプレートがありません"
         case .unknownSender(let s): return "差出人（\(s)）から発信元を判別できません"
         case .unsplittableBatch(let n): return "\(n) 通のメールがまとめて届き、1 通ずつに分けられませんでした"
-        case .ambiguousBatch(let n): return "\(n) 通まとめて届いたメールに同じ種類のものが複数あり、内容を決められません。本文から取引を作ってください"
+        case .ambiguousBatch(let n): return "\(n) 通まとめて届いたメールの中に、この 1 通の内容が見つかりません。元のメールを見て取引を作ってください"
+        case .emptyBody: return "メールの中身が空のまま届きました。メール App で元のメールを開いて、取引を作ってください"
         case .missingField(let f): return "必要な項目（\(f)）が見つかりません"
         case .invalidValue(let f, let raw): return "項目（\(f)）の値を読めません: \(raw)"
         case .catalogUnavailable: return "テンプレートを読み込めていません"
@@ -66,6 +69,39 @@ public enum ParseOutcome: Equatable, Sendable {
 /// DD-PAR-03 / DD-PAR-06 テンプレートエンジン
 public enum TemplateEngine {
     public static func parse(_ mail: MailInput, catalog: TemplateCatalog) -> ParseOutcome {
+        let outcome = parseContent(mail, catalog: catalog)
+        // 本文が空で読めなかったときは、項目がないことではなく、空だったことを理由にする
+        guard case .failed(let id, let reason) = outcome, TextNormalizer.normalize(mail.body).isEmpty else { return outcome }
+        switch reason {
+        case .missingField, .unknownSender: return .failed(templateId: id, reason: .emptyBody)
+        default: return outcome
+        }
+    }
+
+    /// DD-PAR-09 本文に何通分もつながっているとき、解析した 1 通より後ろの本文を返す。
+    /// 必ず要る項目のうち、いちばん後ろにあるものの直後で切る
+    static func remainder(after parsed: ParsedMail, catalog: TemplateCatalog) -> String {
+        let body = TextNormalizer.normalize(parsed.mail.body)
+        guard let compiled = catalog.templates.first(where: { $0.template.id == parsed.template.id }),
+              let record = parsed.record else { return body }
+        let needed = Set(TemplateCatalog.requiredFields(for: record.type).flatMap { $0 })
+        var end = 0
+        for (name, rule) in compiled.template.fields where rule.source != .subject {
+            guard rule.required ?? false || needed.contains(name) else { continue }
+            if let e = compiled.fieldRegexes[name]?.firstMatchEnd(in: body) { end = max(end, e) }
+        }
+        return (body as NSString).substring(from: end)
+    }
+
+    /// 本文から日付を取るテンプレートか（1 通に何件分あるかを日付で数えられる）
+    static func hasDateInBody(_ t: MailTemplate) -> Bool {
+        ["datetime", "date", "scheduledDate"].contains { name in
+            guard let rule = t.fields[name] else { return false }
+            return rule.source != .subject
+        }
+    }
+
+    private static func parseContent(_ mail: MailInput, catalog: TemplateCatalog) -> ParseOutcome {
         // DD-PAR-08 転送されたメールは、元のメール（差出人・件名・本文）として読む
         let mail = ForwardedMail.unwrap(mail) ?? mail
         let address = SenderAddress.extract(mail.sender)
@@ -92,7 +128,7 @@ public enum TemplateEngine {
             return outcome
         }
         if let firstFailure { return firstFailure }
-        if subject.isEmpty && body.isEmpty { return .notApplicable }
+        if subject.isEmpty && body.isEmpty { return .failed(templateId: nil, reason: .emptyBody) }
         return .failed(templateId: nil, reason: .unknownSender(address))
     }
 

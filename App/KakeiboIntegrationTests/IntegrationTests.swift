@@ -639,4 +639,45 @@ final class IntegrationTests: XCTestCase {
         txs = try await store.transactions(.all)
         XCTAssertEqual(txs.count, 4)
     }
+
+    func test_IT024_途中で止まった取込は次に開いたときにやり直し_二重にしない() async throws {
+        let suite = "IT024-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let mail = sample("smbc-card-usage")
+        let jre = sample("jre-card-sokuho")
+
+        // 保存先を開けないときは、記録したことにせず控えだけを残す
+        let broken = AppEnvironment(container: nil, store: InMemoryLedgerStore(), notifier: SilentNotifier(),
+                                    storeError: "開けません", clock: FixedClock(now: now))
+        _ = await MailReceiver.receive(mail, at: now, env: { broken }, defaults: defaults)
+        XCTAssertEqual(ImportLog.entries(defaults).count, 1)
+        XCTAssertNil(ImportLog.entries(defaults).first?.message)
+        let brokenRetry = await MailReceiver.retryUnfinished(env: broken, defaults: defaults)
+        XCTAssertEqual(brokenRetry, 0)
+
+        // 記録は済んだが、結果を書く前に止められた形
+        let env = makeEnv()
+        await env.prepare()
+        _ = await env.importService.importMail(jre)
+        let stopped = ImportLog.begin(jre, at: now, defaults: defaults)
+        ImportLog.abandon(stopped)
+        // いま取込中のものは、やり直しの対象にしない
+        let active = ImportLog.begin(sample("smbc-deposit"), at: now, defaults: defaults)
+
+        // 次に開いたとき（2 か所から同時に呼ばれる）
+        async let r1 = MailReceiver.retryUnfinished(env: env, defaults: defaults)
+        async let r2 = MailReceiver.retryUnfinished(env: env, defaults: defaults)
+        let counts = await [r1, r2]
+        XCTAssertEqual(counts.reduce(0, +), 2)
+        let txs = try await store.transactions(.all)
+        XCTAssertEqual(txs.map(\.amount).sorted(), [500, 1_000])
+        let unfinished = ImportLog.entries(defaults).filter { $0.message == nil }
+        XCTAssertEqual(unfinished.map(\.id), [active])
+        ImportLog.abandon(active)
+
+        // ふつうに届いたメールは、その場で結果まで書く
+        _ = await MailReceiver.receive(sample("smbc-withdrawal"), at: now, env: { env }, defaults: defaults)
+        XCTAssertTrue(ImportLog.entries(defaults).first?.message?.hasPrefix("記録しました") ?? false)
+    }
 }

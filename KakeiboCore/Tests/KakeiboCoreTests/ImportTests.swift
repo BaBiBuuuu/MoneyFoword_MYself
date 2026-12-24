@@ -306,19 +306,127 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(r4, .failed(reason: .notRereadable))
     }
 
-    func test_UT129_まとめて渡った同じ種類のメールは2通目を未解析トレイに入れる() async throws {
-        let olive = Fixtures.sample("smbc-card-usage")
-        let batch = MailInput(body: olive.body + "\n\n" + olive.body, subject: olive.subject + "\n" + olive.subject,
-                              sender: "statement@vpass.ne.jp\nstatement@vpass.ne.jp", receivedAt: jst("2026-12-16 18:52"))
-        let outcome = await useCase().execute(batch)
-        guard case .recorded = outcome else { return XCTFail("\(outcome)") }
-        let txs = try await allTransactions()
-        XCTAssertEqual(txs.count, 1)
-        let inbox = try await store.rawMails(inboxOnly: true)
+    /// 日時と金額を変えた Olive の利用通知（架空の値）
+    private func olive(_ time: String, _ yen: String) -> MailInput {
+        var m = Fixtures.sample("smbc-card-usage")
+        m.body = m.body.replacingOccurrences(of: "2026/12/14 08:15", with: time)
+            .replacingOccurrences(of: " 500円", with: " \(yen)円")
+        return m
+    }
+
+    private func batch(_ mails: [MailInput], bodies: [MailInput]? = nil) -> MailInput {
+        MailInput(body: (bodies ?? mails).map(\.body).joined(separator: "\n\n"),
+                  subject: mails.map(\.subject).joined(separator: "\n"),
+                  sender: mails.map { SenderAddress.extract($0.sender) }.joined(separator: "\n"),
+                  receivedAt: jst("2026-12-16 18:52"))
+    }
+
+    func test_UT129_まとめて渡った同じ種類のメールをそれぞれの内容で記録する() async throws {
+        let a = olive("2026/12/16 09:10", "310")
+        let b = olive("2026/12/16 12:20", "1,250")
+        let c = olive("2026/12/16 17:30", "2,040")
+        let uc = useCase()
+        let mail = batch([a, b, c])
+        guard case .recorded = await uc.execute(mail) else { return XCTFail() }
+        var txs = try await allTransactions()
+        XCTAssertEqual(txs.map(\.amount).sorted(), [310, 1_250, 2_040])
+        XCTAssertEqual(txs.map(\.occurredAt).sorted(),
+                       [jst("2026-12-16 09:10"), jst("2026-12-16 12:20"), jst("2026-12-16 17:30")])
+        var inbox = try await store.rawMails(inboxOnly: true)
+        XCTAssertTrue(inbox.isEmpty)
+        // 同じものがもう一度渡っても二重にしない
+        let again = await uc.execute(mail)
+        XCTAssertEqual(again, .duplicate)
+        // 差出人は 2 通分なのに本文が 1 通分しかなければ、足りない分は未解析トレイに入れる
+        let d = olive("2026/12/16 19:40", "780")
+        _ = await uc.execute(batch([d, d], bodies: [d]))
+        txs = try await allTransactions()
+        XCTAssertEqual(txs.count, 4)
+        inbox = try await store.rawMails(inboxOnly: true)
         XCTAssertEqual(inbox.count, 1)
         XCTAssertEqual(inbox.first?.templateId, "smbc-card-usage")
         let unparsed = await notifier.unparsed
         XCTAssertEqual(unparsed.count, 1)
+    }
+
+    func test_UT148_別のカードのメールがまとまっても内容を取り違えない() async throws {
+        let jre = Fixtures.sample("jre-card-sokuho")
+        let a = olive("2026/12/16 09:10", "310")
+        for order in [[jre, a], [a, jre]] {
+            store = InMemoryLedgerStore()
+            guard case .recorded = await useCase().execute(batch(order)) else { return XCTFail() }
+            let txs = try await allTransactions()
+            XCTAssertEqual(txs.count, 2)
+            let j = txs.first { $0.templateId == "jre-card-sokuho" }
+            XCTAssertEqual(j?.amount, 1_000)
+            XCTAssertEqual(j?.occurredAt, jst("2026-12-10 18:30"))
+            let o = txs.first { $0.templateId == "smbc-card-usage" }
+            XCTAssertEqual(o?.amount, 310)
+            XCTAssertEqual(o?.occurredAt, jst("2026-12-16 09:10"))
+        }
+    }
+
+    func test_UT149_差出人が1人分でも本文に何件もあれば全部記録する() async throws {
+        let a = olive("2026/12/16 09:10", "310")
+        let b = olive("2026/12/16 12:20", "1,250")
+        var mail = a
+        mail.body = [a, b, a].map(\.body).joined(separator: "\n\n")   // 同じ内容の繰り返しは 1 件
+        let uc = useCase()
+        guard case .recorded = await uc.execute(mail) else { return XCTFail() }
+        let txs = try await allTransactions()
+        XCTAssertEqual(txs.map(\.amount).sorted(), [310, 1_250])
+        let again = await uc.execute(mail)
+        XCTAssertEqual(again, .duplicate)
+        let after = try await allTransactions()
+        XCTAssertEqual(after.count, 2)
+    }
+
+    func test_UT150_中身が空のまま届いたメールは捨てずに未解析トレイに入れて知らせる() async throws {
+        let uc = useCase()
+        let subject = Fixtures.sample("smbc-card-usage").subject
+        let cases = [MailInput(body: "", subject: subject, sender: "statement@vpass.ne.jp", receivedAt: jst("2026-12-16 18:00")),
+                     MailInput(body: " \n", subject: subject, sender: "Olive", receivedAt: jst("2026-12-16 18:01")),
+                     MailInput(body: "", subject: "", sender: "Olive", receivedAt: jst("2026-12-16 18:02")),
+                     MailInput(body: "", subject: "", sender: "", receivedAt: jst("2026-12-16 18:03"))]
+        for m in cases {
+            let outcome = await uc.execute(m)
+            XCTAssertEqual(outcome, .failed(reason: .emptyBody))
+        }
+        let inbox = try await store.rawMails(inboxOnly: true)
+        XCTAssertEqual(inbox.count, 4)
+        let unparsed = await notifier.unparsed
+        XCTAssertEqual(unparsed.count, 4)
+        XCTAssertFalse(unparsed.contains { $0.body.isEmpty })
+        // ほかの会社のメールは、空でも対象外のまま
+        let other = await uc.execute(MailInput(body: "", subject: "", sender: "news@example.com", receivedAt: jst("2026-12-16 18:04")))
+        XCTAssertEqual(other, .ignored)
+        // 同じメールが中身つきで届き直したら記録する
+        let full = MailInput(body: olive("2026/12/16 17:59", "640").body, subject: subject, sender: "statement@vpass.ne.jp",
+                             receivedAt: jst("2026-12-16 18:00"))
+        guard case .recorded = await uc.execute(full) else { return XCTFail() }
+    }
+
+    func test_UT151_前の版で未解析になった2通目を読み直すと残りだけを記録する() async throws {
+        let a = olive("2026/12/16 09:10", "310")
+        let b = olive("2026/12/16 12:20", "1,250")
+        let uc = useCase()
+        guard case .recorded = await uc.execute(a) else { return XCTFail() }
+        // 前の版が残した 2 通目: 本文は 2 通分つながったまま
+        let old = RawMail(sender: "statement@vpass.ne.jp", subject: a.subject, body: a.body + "\n\n" + b.body,
+                          receivedAt: jst("2026-12-16 18:52"), contentHash: "old", result: .failed,
+                          failureReason: "2 通まとめて届いたメールに同じ種類のものが複数あり、内容を決められません。本文から取引を作ってください")
+        var c = ChangeSet()
+        c.upsertRawMails = [old]
+        try await store.commit(c)
+        guard case .recorded = await uc.reread(rawMailId: old.id) else { return XCTFail() }
+        let txs = try await allTransactions()
+        XCTAssertEqual(txs.map(\.amount).sorted(), [310, 1_250])
+        let again = await uc.reread(rawMailId: old.id)
+        XCTAssertEqual(again, .duplicate)
+        let after = try await allTransactions()
+        XCTAssertEqual(after.count, 2)
+        let inbox = try await store.rawMails(inboxOnly: true)
+        XCTAssertTrue(inbox.isEmpty)
     }
 
     func test_UT130_分けられないまとめ渡しは未解析トレイに入れる() async throws {

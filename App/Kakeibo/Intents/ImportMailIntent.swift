@@ -33,12 +33,6 @@ struct ImportMailIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let now = Date()
         let mail = MailInput(body: body ?? "", subject: subject ?? "", sender: sender ?? "", receivedAt: receivedAt ?? now)
-        // 何より先に「届いた」ことを書く（DD-INT-02）
-        let logId = ImportLog.begin(mail, at: now)
-        // アプリを一度も開かずに呼ばれても、初期カテゴリを入れてから取り込む
-        await AppEnvironment.shared.prepare()
-        let outcome = await AppEnvironment.shared.importService.importMail(mail)
-        ImportLog.finish(logId, message: outcome.message)
-        return .result(value: outcome.message)
+        return .result(value: await MailReceiver.receive(mail, at: now, env: { .shared }))
     }
 }
